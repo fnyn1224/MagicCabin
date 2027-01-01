@@ -86,7 +86,6 @@ export class Cabin extends DurableObject {
     return reply(
       {
         remaining: ttl * 1000,
-        canImport: !!this.env.LEGACY && !this.db.meta().rev,
         personal: body.personal === true,
         stage: this.env.STAGE,
       },
@@ -149,7 +148,6 @@ export class Cabin extends DurableObject {
       }
       if (action === 'session')
         return reply({
-          canImport: !!expires && !!this.env.LEGACY && !this.db.meta().rev,
           stage: this.env.STAGE,
           remaining: expires > Date.now() ? expires - Date.now() : 0,
           personal: !!session?.personal,
@@ -160,28 +158,8 @@ export class Cabin extends DurableObject {
         return this.connect(key, expires);
       }
       if (action === 'messages') return reply(this.db.snapshot(url.searchParams.get('since')));
-      let result;
-      if (action === 'migrate') {
-        requireThat(
-          this.env.LEGACY &&
-            this.env.MIGRATION_SECRET &&
-            typeof body.secret === 'string' &&
-            (await matches(body.secret, this.env.MIGRATION_SECRET)),
-          '迁移未授权',
-          403,
-        );
-        const rows = await this.env.LEGACY.get('msgs', 'json');
-        requireThat(
-          this.q('SELECT expires FROM sessions WHERE key=?', key)[0]?.expires > Date.now(),
-          '请重新登录',
-          401,
-        );
-        result = this.db.importLegacy(rows);
-      } else {
-        requireThat(['send', 'delete', 'update-tag', 'clear'].includes(action), '接口不存在', 404);
-        requireThat(!this.env.LEGACY || this.db.meta().imported, '等待旧记录迁移，写入已暂停', 409);
-        result = this.db.write(action, body);
-      }
+      requireThat(['send', 'delete', 'update-tag', 'clear'].includes(action), '接口不存在', 404);
+      const result = this.db.write(action, body);
       if (!result.repeated) this.notify(result.rev);
       return reply(result);
     } catch (e) {

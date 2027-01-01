@@ -86,26 +86,22 @@ test('隔离 workerd：WebSocket、跨端并发、失效会话及改密', async 
   const cookie = fresh.headers.get('Set-Cookie').split(';')[0];
   assert.equal((await (await call(mf, 'messages', null, cookie)).json()).messages.length, 20);
 });
-test('隔离 workerd：旧 KV 只读导入、写入保护与重入拒绝', async (t) => {
-  const secret = crypto.randomUUID();
-  const mf = new Miniflare(
-    options({
-      ...config,
-      kvNamespaces: ['LEGACY'],
-      bindings: { ...config.bindings, MIGRATION_SECRET: secret },
-    }),
-  );
+test('登录和会话只公开设备模式、环境和有效期，未知写操作不修改房间', async (t) => {
+  const mf = new Miniflare(options(config));
   t.after(() => mf.dispose());
-  const old = [{ id: 'old-1', tag: 'A', nick: '电脑', text: '   ok\n', timestamp: 123 }];
-  const kv = await mf.getKVNamespace('LEGACY');
-  await kv.put('msgs', JSON.stringify(old));
-  const c = await login(mf);
-  assert.equal((await call(mf, 'clear', { rev: 0 }, c)).status, 409);
-  assert.equal((await call(mf, 'migrate', {}, c)).status, 403);
-  assert.equal((await call(mf, 'migrate', { secret }, c)).status, 200);
-  assert.equal((await call(mf, 'migrate', { secret }, c)).status, 409);
-  assert.deepEqual((await (await call(mf, 'messages', null, c)).json()).messages, old);
-  assert.deepEqual(await kv.get('msgs', 'json'), old);
+  const res = await call(mf, 'login', { password });
+  const cookie = res.headers.get('Set-Cookie').split(';')[0];
+  const keys = ['personal', 'remaining', 'stage'];
+  assert.deepEqual(Object.keys(await res.json()).sort(), keys);
+  assert.deepEqual(
+    Object.keys(await (await call(mf, 'session', null, cookie)).json()).sort(),
+    keys,
+  );
+  assert.equal((await call(mf, 'unknown', {}, cookie)).status, 404);
+  assert.deepEqual(await (await call(mf, 'messages', null, cookie)).json(), {
+    rev: 0,
+    messages: [],
+  });
 });
 
 test('首次加载不挂载密码框，图标可用且临时预览已移除', async (t) => {

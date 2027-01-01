@@ -6,12 +6,12 @@ function field(value, limit) {
   requireThat(typeof value === 'string' && [...value].length <= limit, '字段类型或长度不符');
   return value;
 }
-function validate(message, legacy = false) {
+function validate(message) {
   requireThat(message && typeof message.text === 'string' && message.text.trim(), '正文不能为空');
   requireThat(bytes(message.text) <= 32768, '正文超过 32 KiB，请分段发送', 413);
   const nick = field(message.nick ?? '', 20);
   const tag = field(message.tag ?? '', 20);
-  return [legacy ? nick : nick.trim() || '小巫师', message.text, legacy ? tag : tag.trim()];
+  return [nick.trim() || '小巫师', message.text, tag.trim()];
 }
 export class Store {
   constructor(storage, limit = '100') {
@@ -23,7 +23,9 @@ export class Store {
       503,
     );
     this.query = (sql, ...args) => [...storage.sql.exec(sql, ...args)];
-    this.query(`CREATE TABLE IF NOT EXISTS meta (k INTEGER PRIMARY KEY, rev INTEGER, imported INTEGER);
+    // Keep the three-column layout so a rollback to 2.0.0 can open this room.
+    this
+      .query(`CREATE TABLE IF NOT EXISTS meta (k INTEGER PRIMARY KEY, rev INTEGER, imported INTEGER);
       INSERT OR IGNORE INTO meta VALUES(1,0,0);
       CREATE TABLE IF NOT EXISTS messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, nick TEXT, text TEXT, tag TEXT, timestamp INTEGER
@@ -34,7 +36,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER, expires INTEGER)`);
   }
   meta() {
-    return this.query('SELECT rev,imported FROM meta WHERE k=1')[0];
+    return this.query('SELECT rev FROM meta WHERE k=1')[0];
   }
   list() {
     return this.query(
@@ -80,48 +82,6 @@ export class Store {
       }
       const [{ rev }] = q('UPDATE meta SET rev=rev+1 WHERE k=1 RETURNING rev');
       return { id, rev };
-    });
-  }
-  importLegacy(rows) {
-    requireThat(
-      Array.isArray(rows) && rows.length > 0 && rows.length <= this.limit,
-      '旧记录为空或超过上限',
-    );
-    return this.storage.transactionSync(() => {
-      requireThat(
-        !this.meta().rev && !this.meta().imported && !this.list().length,
-        '房间已使用，禁止覆盖',
-        409,
-      );
-      const ids = new Set();
-      for (const m of rows) {
-        const args = validate(m, true);
-        requireThat(
-          typeof m.id === 'string' &&
-            m.id.length &&
-            m.id.length <= 128 &&
-            !ids.has(m.id) &&
-            Number.isSafeInteger(m.timestamp) &&
-            m.timestamp > 0,
-          '无效或重复的旧记录',
-        );
-        ids.add(m.id);
-        this.query(
-          'INSERT INTO messages(id,nick,text,tag,timestamp) VALUES(?,?,?,?,?)',
-          m.id,
-          ...args,
-          m.timestamp,
-        );
-      }
-      const saved = this.list().reverse();
-      requireThat(
-        saved.length === rows.length &&
-          saved.every((m, i) => Object.keys(m).every((k) => m[k] === (rows[i][k] ?? ''))),
-        '迁移逐字段校验失败',
-        409,
-      );
-      this.query('UPDATE meta SET rev=1,imported=1 WHERE k=1');
-      return { rev: 1, count: saved.length };
     });
   }
 }

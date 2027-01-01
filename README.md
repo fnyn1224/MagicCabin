@@ -21,19 +21,30 @@ npm run dev
 
 ## 部署到 Cloudflare
 
-MagicCabin 可自托管在 Cloudflare Workers 上，使用 SQLite Durable Objects 存储消息。首次部署自动创建存储，无需另建数据库。
+使用 Cloudflare Workers 和 SQLite Durable Objects。首次部署自动创建存储。两种发布方式任选其一，无需再连接 Workers Builds。
 
-| 环境 | Worker | 发布命令 |
+| 环境 | Worker | 本地发布命令 |
 | --- | --- | --- |
-| 测试 | `magiccabin-test` | `npm run deploy:test` |
-| 正式 | `magiccabin-prod` | `npm run deploy:prod` |
+| `test` | `magiccabin-test` | `npm run deploy:test` |
+| `production` | `magiccabin-prod` | `npm run deploy:prod` |
 
-**发布命令只选环境，不切换账号。** 两个账号共用 GitHub 时，分别使用各自的 Cloudflare 凭据。消息、登录会话和暗号相互独立。
+**首次部署后**，在对应 Worker 的 Settings → Variables and Secrets 中添加 Secret `CHAT_PASSWORD`。两个站点使用不同暗号。设置前 API 返回 503。
 
 <details>
-<summary>首次部署、更新与回退</summary>
+<summary>GitHub Actions · 手动发布</summary>
 
-在项目根目录运行 `npm ci` 和 `npm run check:prod`，完成测试和发布预演。以下用 Bash 部署正式站。
+1. 在仓库 Settings → Environments 创建 `test` 和 `production`，都只允许 `main` 部署。正式环境建议启用人工审批。
+2. 在每个环境的 **Environment secrets** 中分别添加 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。用 [Edit Cloudflare Workers](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) 创建令牌，每枚只授权对应账号。不要设置同名仓库级密钥。
+3. 打开 Actions → [Deploy MagicCabin](https://github.com/fnyn1224/MagicCabin/actions/workflows/deploy.yml) → Run workflow。选 `main` 和目标环境，默认 `test`。选 `production` 还需勾选正式发布确认。
+
+[工作流](.github/workflows/deploy.yml)先测试再发布同一提交。推送、合并不会触发它。小屋暗号只放在 Cloudflare。
+
+</details>
+
+<details>
+<summary>本地 Wrangler · 手动发布</summary>
+
+在项目根目录运行 `npm ci` 和 `npm run check:prod` 完成测试和构建预演。用 Bash 登录并选择账号。
 
 ```bash
 npx wrangler login
@@ -42,32 +53,11 @@ export CLOUDFLARE_ACCOUNT_ID
 npx wrangler whoami --account "${CLOUDFLARE_ACCOUNT_ID:?未指定账号}"
 ```
 
-对照控制台核实账号和 Worker 名称，确认不会覆盖其他服务后再执行。
-
-```sh
-npm run deploy:prod
-npx wrangler secret put CHAT_PASSWORD --env production
-```
-
-首次部署才需设置暗号。设置前 API 返回 503。测试站改用表中的测试命令和 `npx wrangler secret put CHAT_PASSWORD --env=""`。不要把暗号提交到 Git。
-
-更新时无需重设暗号。上线前记录当前 Worker 版本，更新后检查 `/api/session` 的 `stage` 是否为预期的 `test` 或 `production`。如需回退，在 Deployments 中选择兼容版本。代码回退不会恢复已删除的消息。
+核对账号和 Worker 名，再执行表中对应命令。**发布命令只选环境，不切换账号。**
 
 </details>
 
-<details>
-<summary>可选 · 用 GitHub 分开发布测试站和正式站</summary>
-
-在各自账号的 Worker → Settings → Build 中确认仓库可见。关闭其他分支的预览构建，每个 Worker 只监听自己的分支。
-
-| Worker | 监听分支 | 构建命令 | 部署命令 |
-| --- | --- | --- | --- |
-| `magiccabin-test` | `magiccabin-v2-rc1` | `npm run check` | `npm run deploy:test` |
-| `magiccabin-prod` | `release/v2.0.0` | `npm run check:prod` | `npm run deploy:prod` |
-
-正式站只选已验收的发布分支。`CHAT_PASSWORD` 放在对应 Worker 的运行时 Secret 中。若另一账号无法访问仓库，保留现有 GitHub 授权，改用上面的 Wrangler 命令发布。
-
-</details>
+发布后检查 `/api/session` 的 `stage` 是否与目标环境一致。需要回退时，在 Worker 的 Deployments 中选择兼容版本。回退代码不会恢复已删除的消息。
 
 ## 工作原理
 
@@ -75,4 +65,4 @@ npx wrangler secret put CHAT_PASSWORD --env production
 
 单条正文上限 **32 KiB**，默认保留最近 **100 条**。可在 [wrangler.toml](wrangler.toml) 中调整对应环境的 `MAX_MESSAGES`（1–500）。超出上限时会删除最早的消息。
 
-[旧版 KV 迁移指南](https://github.com/fnyn1224/MagicCabin/blob/e3150037430940879ffcd80ef05ef924278deb96/README.md#从旧版-kv-迁移可选仅同账号) · [MIT 许可证](LICENSE)
+[MIT 许可证](LICENSE)

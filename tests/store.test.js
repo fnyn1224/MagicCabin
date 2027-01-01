@@ -42,7 +42,8 @@ test('原文按字符保留，空白、超长和无效字段拒绝', () => {
     m = make();
   s.write('send', m);
   assert.equal(s.list()[0].text, m.text);
-  for (const text of [' \n', '中'.repeat(10923), 23]) assert.throws(() => s.write('send', make(text)));
+  for (const text of [' \n', '中'.repeat(10923), 23])
+    assert.throws(() => s.write('send', make(text)));
   assert.throws(() => s.write('send', { ...make(), tag: 'x'.repeat(21) }));
   assert.equal(s.meta().rev, 1);
 });
@@ -73,15 +74,14 @@ test('旧标签和过期清空请求不覆盖新的内容', () => {
   s.write('clear', { rev: 4 });
   assert.equal(s.snapshot('4').messages.length, 0);
 });
-test('KV 旧记录逐字段迁移，失败回滚，清空后也不能误导入', () => {
-  const s = fixture(),
-    m = { id: 'm-1', nick: '手机', text: '  test\n', timestamp: 3, tag: 'A' };
-  assert.throws(() => s.importLegacy([m, m]));
-  assert.equal(s.list().length, 0);
-  assert.throws(() => s.importLegacy([m, { ...m, id: 'm-2', text: '' }]));
-  assert.equal(s.meta().rev, 0);
-  assert.equal(s.importLegacy([m]).count, 1);
-  assert.deepEqual({ ...s.list()[0] }, m);
-  s.write('clear', { rev: 1 });
-  assert.throws(() => s.importLegacy([m]), { status: 409 });
+test('昵称与标签去除首尾空白，正文原样保存，失败后版本不变', () => {
+  const s = fixture();
+  const input = { ...make('  sample\n'), nick: '  ', tag: '  工作  ' };
+  s.write('send', input);
+  const [item] = s.list();
+  assert.equal(item.nick, '小巫师');
+  assert.equal(item.tag, '工作');
+  assert.equal(item.text, input.text);
+  assert.throws(() => s.write('send', { ...make(), nick: '字'.repeat(21) }));
+  assert.deepEqual(s.snapshot('1'), { rev: 1 });
 });

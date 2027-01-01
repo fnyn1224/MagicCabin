@@ -101,9 +101,6 @@ function save(s) {
       );
     } catch {}
 }
-try {
-  localStorage.removeItem('chat_token');
-} catch {}
 async function api(path, body, s = null) {
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
@@ -197,31 +194,6 @@ function setTag(s, tag) {
   $('tag').title = tag ? '发送标签 #' + tag : '发送标签';
   save(s);
 }
-function importLegacy(s) {
-  const secret = node('input');
-  secret.type = 'password';
-  secret.autocomplete = 'off';
-  secret.required = true;
-  secret.placeholder = '一次性迁移密钥';
-  dialog(
-    '导入旧 KV 记录？',
-    ['请确认旧服务已停写，并已核对备份。只允许向未使用过的房间导入一次。', secret],
-    '确认导入',
-    async () => {
-      const value = secret.value;
-      secret.value = '';
-      try {
-        const result = await api('migrate', { secret: value }, s);
-        s.canImport = false;
-        toast('已核对并导入 ' + result.count + ' 条消息');
-      } catch (e) {
-        if (isCurrent(s)) toast(e.message);
-      }
-      sync(s);
-    },
-    { danger: true },
-  );
-}
 function settings(s) {
   const label = node('label', '', '新消息显示方式'),
     select = node('select');
@@ -265,7 +237,6 @@ function settings(s) {
     node('small', '', s.personal ? '个人设备 · 保留本机偏好' : '临时设备 · 不保留本机偏好'),
     node('small', '', '封印仅用于防窥，正文未端到端加密。持有暗号的人均能修改或删除消息。'),
     readAll,
-    ...(s.canImport ? [button('导入旧 KV 记录', () => importLegacy(s))] : []),
     clear,
     button('退出小屋', async () => {
       panel.close();
@@ -608,7 +579,6 @@ function apply(s, data) {
   s.rev = data.rev;
   draw(s);
   s.inbox.sync(data, s.own, known);
-  if (s.rev > 0) s.canImport = false;
   if (!s.rows.length) $('new').hidden = true;
   if (!fresh.length) return;
   if (!document.hidden && s.mode !== 'sealed') {
@@ -723,7 +693,6 @@ function setExpanded(big) {
 function begin(info) {
   const s = (current = {
     rev: -1,
-    canImport: info.canImport,
     rows: [],
     cards: new Map(),
     formats: new Map(),
@@ -746,11 +715,7 @@ function begin(info) {
     try {
       prefs = JSON.parse(read('mc-prefs')) || {};
     } catch {}
-  $('nick').value = (
-    prefs.nick ||
-    (s.personal && read('chat_nick')) ||
-    '小巫师_' + Math.floor(Math.random() * 900 + 100)
-  ).slice(0, 20);
+  $('nick').value = (prefs.nick || '小巫师_' + Math.floor(Math.random() * 900 + 100)).slice(0, 20);
   s.mode = prefs.mode || 'sealed';
   s.inbox = inbox(
     s.personal,
