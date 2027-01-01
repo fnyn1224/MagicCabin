@@ -4,13 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>MagicCabin</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
       <div class="shell line">
-        <h1><span aria-hidden="true">🪄</span> MagicCabin</h1>
+        <h1 class="line"><img src="/logo.svg" width="28" height="28" alt="" />MagicCabin</h1>
         <small id="stage" hidden>测试</small>
         <div id="tools" class="line grow" hidden>
           <button id="sync" title="手动同步" aria-label="手动同步">
@@ -22,6 +24,12 @@
       </div>
     </header>
     <main id="entry" class="shell">
+      <div id="sessionCheck">
+        <p id="sessionStatus" role="status">正在连接小屋…</p>
+        <button id="retrySession" class="primary" hidden>重试</button>
+      </div>
+    </main>
+    <template id="loginForm">
       <form id="login" class="card">
         <div class="avatar">✦</div>
         <h2>进入魔法小屋</h2>
@@ -30,9 +38,9 @@
         <label class="line"><input id="personal" type="checkbox" />个人设备，保持登录 30 天</label>
         <small>临时设备默认登录 30 分钟，不保存本机偏好。</small>
         <p id="error" role="alert"></p>
-        <button id="enter" class="primary" disabled>进入小屋</button>
+        <button id="enter" class="primary">进入小屋</button>
       </form>
-    </main>
+    </template>
     <section id="room" hidden>
       <nav>
         <div class="shell line">

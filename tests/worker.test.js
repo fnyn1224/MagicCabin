@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare, convertV4MiniflareOptions as options } from 'miniflare';
@@ -105,4 +106,26 @@ test('隔离 workerd：旧 KV 只读导入、写入保护与重入拒绝', async
   assert.equal((await call(mf, 'migrate', { secret }, c)).status, 409);
   assert.deepEqual((await (await call(mf, 'messages', null, c)).json()).messages, old);
   assert.deepEqual(await kv.get('msgs', 'json'), old);
+});
+
+test('首次加载不挂载密码框，图标可用且临时预览已移除', async (t) => {
+  const mf = new Miniflare(options(config));
+  t.after(() => mf.dispose());
+  const home = await mf.dispatchFetch(origin + '/');
+  const html = await home.text();
+  assert.match(html, /<template id="loginForm">[\s\S]*?type="password"[\s\S]*?<\/template>/);
+  assert.doesNotMatch(html.replace(/<template[^>]*>[\s\S]*?<\/template>/g, ''), /type="password"/);
+  for (const path of ['/logo.svg', '/favicon.svg', '/favicon.ico']) {
+    assert.ok(html.includes('"' + path + '"'));
+    const asset = await mf.dispatchFetch(origin + path);
+    assert.equal(asset.status, 200);
+    assert.match(
+      asset.headers.get('Content-Type'),
+      path.endsWith('svg') ? /^image\/svg\+xml/ : /^image\/x-icon/,
+    );
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()), await readFile('public' + path));
+  }
+  for (const path of ['/preview', '/preview/', '/preview/view.js', '/preview/C.svg']) {
+    assert.equal((await mf.dispatchFetch(origin + path)).status, 404);
+  }
 });

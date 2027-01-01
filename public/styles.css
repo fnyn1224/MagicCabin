@@ -163,6 +163,15 @@ h2 {
   overflow: auto;
   padding: 24px 0;
 }
+#sessionCheck {
+  color: #64748b;
+  text-align: center;
+  margin-top: 14vh;
+}
+#retrySession {
+  margin-top: 12px;
+  padding-inline: 24px;
+}
 #login {
   max-width: 390px;
   margin: auto;
@@ -514,14 +523,14 @@ dialog::backdrop {
   #tools button {
     padding: 4px;
   }
-  h1 {
+  h1.line {
+    gap: 5px;
     font-size: 14px;
   }
 }
 @media (max-width: 380px) {
   .copy span,
-  #state,
-  h1 span {
+  #state {
     display: none;
   }
   .avatar {

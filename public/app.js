@@ -659,6 +659,7 @@ function begin(info) {
   sound(s);
   setTag(s, prefs.tag || '');
   $('entry').hidden = true;
+  $('entry').replaceChildren();
   $('room').hidden = $('tools').hidden = false;
   $('stage').hidden = info.stage !== 'test';
   $('empty').hidden = false;
@@ -684,9 +685,8 @@ function end(s, why) {
   $('options').onsubmit = null;
   $('list').replaceChildren();
   $('filters').replaceChildren();
-  for (const id of ['msg', 'search', 'nick', 'password']) $(id).value = '';
+  for (const id of ['msg', 'search', 'nick']) $(id).value = '';
   $('tag').textContent = '#标签';
-  $('personal').checked = false;
   msg.classList.remove('large');
   resize();
   $('tools').hidden =
@@ -695,10 +695,9 @@ function end(s, why) {
     $('new').hidden =
     $('searchbar').hidden =
       true;
-  $('entry').hidden = false;
   $('send').disabled = false;
-  $('error').textContent = why;
   document.title = 'MagicCabin';
+  showLogin(why);
 }
 async function send(s, job) {
   if (!isCurrent(s) || s.sending || (s.pending && !job)) return;
@@ -767,9 +766,18 @@ $('dismiss').onclick = () => {
     $('send').disabled = false;
   }
 };
-$('login').onsubmit = async (e) => {
+// Keep password fields out of the live document until the server requests login.
+function showLogin(reason = '') {
+  $('entry').replaceChildren($('loginForm').content.cloneNode(true));
+  $('error').textContent = reason;
+  $('login').onsubmit = login;
+  $('entry').hidden = false;
+}
+async function login(e) {
   e.preventDefault();
-  $('enter').disabled = true;
+  const submit = $('enter');
+  if (submit.disabled) return;
+  submit.disabled = true;
   $('error').textContent = '';
   try {
     const info = await api('login', {
@@ -784,9 +792,9 @@ $('login').onsubmit = async (e) => {
   } catch (e) {
     $('error').textContent = e.message;
   } finally {
-    $('enter').disabled = false;
+    submit.disabled = false;
   }
-};
+}
 $('send').append(icon('send'));
 $('send').onclick = () => send(current);
 $('new').onclick = () => {
@@ -882,12 +890,22 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) resume();
 });
-try {
-  const info = await api('session');
+async function restoreSession() {
+  const retry = $('retrySession');
+  retry.hidden = true;
+  $('sessionStatus').textContent = '正在连接小屋…';
+  let info;
+  try {
+    info = await api('session');
+    if (!Number.isFinite(info.remaining)) throw Error('无法确认登录状态');
+  } catch (e) {
+    $('sessionStatus').textContent = e.status ? e.message : '无法确认登录状态，请检查网络后重试';
+    retry.hidden = false;
+    return;
+  }
   $('stage').hidden = info.stage !== 'test';
   if (info.remaining > 0) begin(info);
-} catch (e) {
-  $('error').textContent = e.message;
-} finally {
-  $('enter').disabled = false;
+  else showLogin();
 }
+$('retrySession').onclick = restoreSession;
+restoreSession();
