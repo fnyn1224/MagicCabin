@@ -29,7 +29,9 @@ body,
   overflow: hidden;
 }
 body {
+  height: 100vh;
   height: 100dvh;
+  --gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 #room,
 #flow,
@@ -39,7 +41,7 @@ body {
   min-height: 0;
 }
 .shell {
-  width: min(100% - 28px, 56rem);
+  width: min(100% - 2 * var(--gutter), 56rem);
   margin: auto;
 }
 .line {
@@ -142,10 +144,22 @@ h2 {
   font-size: 12px;
   padding: 5px 7px;
 }
-#settings,
-#expand,
 #cancel {
-  font-size: 21px !important;
+  font-size: 21px;
+}
+#settings svg,
+#sync svg,
+#expand svg,
+.eye svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.eye svg {
+  stroke-width: 1.7;
+}
+#expand {
+  color: #475569;
 }
 #sync i {
   width: 7px;
@@ -226,6 +240,9 @@ nav {
   padding: 6px 0;
   scrollbar-width: none;
 }
+#filters .pill {
+  max-width: none;
+}
 .pill {
   font-size: 12px;
   min-height: 34px;
@@ -272,11 +289,16 @@ nav {
   text-align: center;
   margin: 14vh 0;
 }
+.jump {
+  position: relative;
+  height: 0;
+}
 #new {
-  position: fixed;
-  top: 125px;
+  position: absolute;
+  top: 6px;
   left: 50%;
   transform: translateX(-50%);
+  white-space: nowrap;
   background: #4338ca;
   color: white;
   z-index: 1;
@@ -423,7 +445,10 @@ footer {
   color: var(--accent);
   border: 1px solid var(--line);
   max-width: 28%;
-  overflow-wrap: anywhere;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 #msg {
   resize: none;
@@ -431,13 +456,13 @@ footer {
   font-size: 16px;
   padding: 8px 3px;
   outline: none;
-  max-height: 136px;
+  max-height: min(136px, var(--editor-limit, 136px));
   min-height: 42px;
   field-sizing: content;
 }
 #msg.large {
   height: 38dvh;
-  max-height: 38dvh;
+  max-height: var(--editor-limit, 38dvh);
 }
 #send {
   min-width: 44px;
@@ -500,8 +525,8 @@ dialog::backdrop {
   pointer-events: none;
 }
 @media (max-width: 600px) {
-  .shell {
-    width: calc(100% - 20px);
+  body {
+    --gutter: max(10px, env(safe-area-inset-left), env(safe-area-inset-right));
   }
   .card {
     padding: 11px;
@@ -539,9 +564,49 @@ dialog::backdrop {
   #tools button {
     padding: 4px;
   }
+  #tools #sync {
+    gap: 6px;
+    padding-inline: 6px;
+  }
   h1.line {
     gap: 5px;
     font-size: 14px;
+  }
+}
+@media (max-width: 600px), (any-pointer: coarse) {
+  #tools button,
+  #expand,
+  #find,
+  #tag,
+  #cancel,
+  .actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+/* Leave room for the message list when search and the editor are open together. */
+@media (max-height: 540px) {
+  header > .line {
+    height: 48px;
+  }
+  #filters {
+    padding-block: 2px;
+  }
+  #searchbar {
+    padding-bottom: 4px;
+  }
+  footer {
+    --editor-limit: max(
+      44px,
+      100dvh - 226px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
+    padding-block: 2px max(4px, env(safe-area-inset-bottom));
+  }
+  #room:has(#searchbar:not([hidden])) footer {
+    --editor-limit: max(
+      44px,
+      100dvh - 276px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
   }
 }
 @media (max-width: 380px) {
@@ -560,10 +625,6 @@ dialog::backdrop {
 #msg {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-#tag {
-  max-height: 80px;
-  overflow: auto;
 }
 .meta,
 .meta b {

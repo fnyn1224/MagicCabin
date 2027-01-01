@@ -126,6 +126,11 @@ test('首次加载不挂载密码框，图标可用且临时预览已移除', as
     assert.deepEqual(Buffer.from(await asset.arrayBuffer()), await readFile('public' + path));
   }
   for (const path of [
+    '/icons',
+    '/icons/',
+    '/icons/new.css',
+    '/icons/preview.css',
+    '/icons/preview.js',
     '/preview',
     '/preview/',
     '/preview/view.js',

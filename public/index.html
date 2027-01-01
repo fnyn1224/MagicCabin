@@ -2,7 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
     <title>MagicCabin</title>
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
@@ -15,11 +18,11 @@
         <h1 class="line"><img src="/logo.svg" width="28" height="28" alt="" />MagicCabin</h1>
         <small id="stage" hidden>测试</small>
         <div id="tools" class="line grow" hidden>
-          <button id="sync" title="手动同步" aria-label="手动同步">
-            <i></i><span id="state">连接中</span> ↻
+          <button id="sync" title="手动同步" aria-label="手动同步" aria-describedby="state">
+            <i></i><span id="state">连接中</span>
           </button>
           <button id="seal">全封印</button>
-          <button id="settings" aria-label="设置" title="设置">⚙︎</button>
+          <button id="settings" aria-label="设置" title="设置"></button>
         </div>
       </div>
     </header>
@@ -57,20 +60,20 @@
           />
         </div>
       </nav>
+      <div class="jump"><button id="new" hidden>↑ 查看新消息</button></div>
       <div id="flow">
         <div class="shell">
           <p id="empty">同步中…</p>
           <div id="list"></div>
         </div>
       </div>
-      <button id="new" hidden>↑ 查看新消息</button>
       <footer>
         <div class="shell">
           <div class="line identity">
             <span class="avatar">我</span>
             <input id="nick" maxlength="20" aria-label="设备昵称" placeholder="设备昵称" />
             <button id="sound" aria-label="通知"></button>
-            <button id="expand" aria-label="扩大编辑" title="扩大编辑">⤢</button>
+            <button id="expand" aria-label="展开输入框" aria-controls="msg"></button>
           </div>
           <div id="failed" hidden>
             <span>发送结果待确认</span><button id="retry">重试原消息</button

@@ -3,8 +3,13 @@ const $ = (id) => document.getElementById(id);
 const icons = {
   find: 'M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
-  show: 'M2 12Q12-3 22 12Q12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
-  hide: 'M3 3l18 18M3 10l-1 2q6 9 14 5M8 6q8-3 14 6l-2 3',
+  sync: 'M20.5 4v5h-5M3.5 20v-5h5M20.5 9A9 9 0 0 0 3.4 9.5M3.5 15A9 9 0 0 0 20.6 14.5',
+  settings:
+    'M10 2h4l.6 2.5 1.8.8 2.2-1.4 2.8 2.8L20 9l.7 1.6L23 11v3l-2.5.5-.7 1.7 1.3 2.1-2.8 2.8-2.1-1.3-1.7.7L14 23h-4l-.5-2.5-1.7-.7-2.1 1.3-2.8-2.8 1.3-2.1-.7-1.7L1 14v-3l2.3-.4L4 9 2.6 6.7l2.8-2.8 2.2 1.4 1.8-.8ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  expand: 'M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5',
+  shrink: 'M20 10.5h-6.5V4M13.5 10.5 20 4M4 13.5h6.5V20M10.5 13.5 4 20',
+  show: 'M2.5 14.1C6.4 5.6 17.6 5.6 21.5 14.1M8.3 9.1A4.25 4.25 0 1 0 15.7 9.1',
+  hide: 'M2.5 8.5C7 16 17 16 21.5 8.5M6 12.3l-2 2.6M12 14.2v3.2M18 12.3l2 2.6',
   spark:
     'M10 3C11 9 12 10 18 11C12 12 11 13 10 20C9 13 8 12 2 11C8 10 9 9 10 3ZM19 2V7M16.5 4.5H21.5M19 16V21M16.5 18.5H21.5',
   more: 'M4 12h1m6 0h1m6 0h1',
@@ -190,6 +195,7 @@ function changeTag(s, item) {
 function setTag(s, tag) {
   s.tag = tag;
   $('tag').textContent = '#' + (tag || '标签');
+  $('tag').title = tag ? '发送标签 #' + tag : '发送标签';
   save(s);
 }
 function importLegacy(s) {
@@ -359,7 +365,7 @@ function renderBody(s, card) {
     wrap = card.lastElementChild;
   const eye = card.querySelector('.eye');
   eye.replaceChildren(icon(open ? 'show' : 'hide'));
-  eye.title = open ? '隐藏' : '查看';
+  eye.title = open ? '重新封印' : '解封查看';
   eye.setAttribute('aria-label', eye.title);
   if (!open) {
     const cover = button('轻点解封', () => toggle(s, id, true), 'cover', 'spark');
@@ -666,6 +672,15 @@ function resize() {
     msg.style.height = Math.min(msg.scrollHeight, 136) + 'px';
   }
 }
+function setExpanded(big) {
+  const control = $('expand');
+  msg.classList.toggle('large', big);
+  control.title = big ? '收起输入框' : '展开输入框';
+  control.setAttribute('aria-label', control.title);
+  control.setAttribute('aria-expanded', String(big));
+  control.replaceChildren(icon(big ? 'shrink' : 'expand'));
+  resize();
+}
 function begin(info) {
   const s = (current = {
     rev: -1,
@@ -703,6 +718,7 @@ function begin(info) {
   $('entry').hidden = true;
   $('entry').replaceChildren();
   $('room').hidden = $('tools').hidden = false;
+  setExpanded(false);
   $('stage').hidden = info.stage !== 'test';
   $('empty').hidden = false;
   $('empty').textContent = '同步中…';
@@ -729,8 +745,8 @@ function end(s, why) {
   $('filters').replaceChildren();
   for (const id of ['msg', 'search', 'nick']) $(id).value = '';
   $('tag').textContent = '#标签';
-  msg.classList.remove('large');
-  resize();
+  $('tag').removeAttribute('title');
+  setExpanded(false);
   $('tools').hidden =
     $('room').hidden =
     $('failed').hidden =
@@ -772,8 +788,7 @@ async function send(s, job) {
     $('failed').hidden = true;
     if (s.draft === job.draft && msg.value === job.body.text) {
       msg.value = '';
-      msg.classList.remove('large');
-      resize();
+      setExpanded(false);
     }
     toast(
       result.repeated
@@ -848,6 +863,7 @@ flow.onscroll = () => {
 };
 $('nick').onchange = () => save(current);
 $('tag').onclick = () => changeTag(current);
+$('settings').append(icon('settings'));
 $('settings').onclick = () => settings(current);
 $('seal').onclick = () => {
   sealAll(current);
@@ -864,11 +880,10 @@ $('sound').onclick = () => {
   }
 };
 $('expand').onclick = () => {
-  const big = msg.classList.toggle('large');
-  $('expand').title = big ? '缩小编辑' : '扩大编辑';
-  resize();
+  setExpanded(!msg.classList.contains('large'));
   msg.focus();
 };
+$('sync').append(icon('sync'));
 $('sync').onclick = () => {
   connect(current);
   sync(current, true);
@@ -890,6 +905,10 @@ msg.oninput = () => {
   current.draft++;
   resize();
 };
+if (!CSS.supports('field-sizing', 'content'))
+  window.addEventListener('resize', () => {
+    if (current) resize();
+  });
 msg.onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
