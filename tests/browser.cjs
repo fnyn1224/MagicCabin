@@ -5,8 +5,13 @@ const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
 const { chromium, firefox, webkit } = require('playwright-core');
 const engine = { chromium, firefox, webkit }[process.env.MC_BROWSER || 'chromium'];
 
-async function room(t, width, blockSocket = false) {
-  const password = crypto.randomUUID();
+async function room(
+  t,
+  width,
+  blockSocket = false,
+  personal = false,
+  password = crypto.randomUUID(),
+) {
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
@@ -28,13 +33,14 @@ async function room(t, width, blockSocket = false) {
     await browser.close();
     assert.deepEqual(errors, []);
   });
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width, height: 820 },
     // Only the isolated loopback Worker uses a self-signed certificate.
     ignoreHTTPSErrors: true,
     isMobile: engine !== firefox && width < 500,
     hasTouch: width < 500,
   });
+  const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(6000);
   if (blockSocket)
@@ -48,6 +54,7 @@ async function room(t, width, blockSocket = false) {
     });
   await page.goto(String(await mf.ready));
   await page.fill('#password', password);
+  if (personal) await page.check('#personal');
   await page.click('#enter');
   await page.waitForSelector('#room');
   return page;
@@ -264,4 +271,203 @@ test('长标签、代码和搜索在横竖屏切换后保留可用的消息区�
   assert.equal(await p.inputValue('#fields input'), tag);
   await p.tap('#cancel');
   assert.equal(await p.inputValue('#msg'), '未发送草稿'.repeat(40));
+});
+
+// Direct local sends stand in for another device without touching a live Worker.
+async function incoming(p, text, tag = '') {
+  const response = await p.evaluate(
+    async ({ text, tag }) => {
+      const res = await fetch('/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, tag, clientMessageId: crypto.randomUUID() }),
+      });
+      return res.json();
+    },
+    { text, tag },
+  );
+  assert.ok(response.id);
+  return response.id;
+}
+async function count(p, n) {
+  await p.waitForFunction(
+    (n) =>
+      document.title === (n ? '(' + n + ') MagicCabin' : 'MagicCabin') &&
+      document.querySelector('#favicon').getAttribute('href') ===
+        (n ? '/favicon-unread.svg' : '/favicon.svg'),
+    n,
+  );
+}
+test('个人模式保留角标，跨标签页同步已读，刷新后补收离线消息', async (t) => {
+  const p = await room(t, 390, false, true);
+  const key = 'mc-unread-v1';
+  await p.waitForFunction((k) => !!localStorage.getItem(k), key);
+  assert.equal(await p.locator('#sound').count(), 0);
+  await p.fill('#msg', 'own message');
+  await p.tap('#send');
+  await p.waitForSelector('article');
+  await count(p, 0);
+  await incoming(p, 'private sample', '待整理');
+  await count(p, 1);
+  await p.waitForSelector('.new-badge');
+  assert.equal(await p.locator('.unread-dot').count(), 0);
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await count(p, 1);
+  await p.waitForSelector('.unread-dot', { timeout: 8500 });
+  assert.equal(await p.locator('.new-badge').count(), 0);
+  await count(p, 1);
+  const local = await p.evaluate((k) => localStorage.getItem(k), key);
+  assert.doesNotMatch(local, /private sample|待整理|own message/);
+  await p.reload();
+  await p.waitForSelector('.unread-dot');
+  await count(p, 1);
+  const tab = await p.context().newPage();
+  tab.setDefaultTimeout(7000);
+  await tab.goto(p.url());
+  await count(tab, 1);
+  await tab.locator('.eye').first().click();
+  await count(tab, 0);
+  await count(p, 0);
+  await tab.fill('#msg', 'sent in sibling');
+  await tab.click('#send');
+  await p.waitForFunction(() => document.querySelectorAll('article').length === 3);
+  await count(p, 0);
+  await count(tab, 0);
+  await tab.close();
+  const url = p.url();
+  await p.goto('about:blank');
+  const res = await p
+    .context()
+    .request.post(url + 'api/send', {
+      headers: { origin: new URL(url).origin },
+      data: { text: 'away', clientMessageId: crypto.randomUUID() },
+    });
+  assert.equal(res.status(), 200);
+  await p.goto(url);
+  await count(p, 1);
+  await p.waitForSelector('article:first-child .new-badge');
+  await p.tap('#find');
+  await p.fill('#search', 'no matches');
+  await p.tap('#settings');
+  await p.tap('#readAll');
+  await count(p, 0);
+  await p.reload();
+  await p.waitForSelector('article');
+  await count(p, 0);
+  assert.equal(await p.locator('.new-badge,.unread-dot').count(), 0);
+});
+test('临时模式下自动展示不算已读，复制失败不清除，复制成功与主动解封清除', async (t) => {
+  const p = await room(t, 320);
+  await p.waitForSelector('#sync.live');
+  await p.waitForSelector('#empty');
+  await p.tap('#settings');
+  await p.selectOption('#fields select', 'open');
+  await p.tap('#cancel');
+  await incoming(p, '  code sample\n', 'tag');
+  await count(p, 1);
+  await p.waitForSelector('.body');
+  await p.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw Error('denied');
+    };
+  });
+  await p.tap('.copy');
+  await p.waitForFunction(() => document.getElementById('notice').textContent.includes('手动'));
+  await count(p, 1);
+  await p.tap('#seal');
+  await p.evaluate(() => {
+    navigator.clipboard.writeText = async (value) => {
+      window.written = value;
+    };
+  });
+  await p.tap('.copy');
+  await count(p, 0);
+  assert.equal(await p.evaluate(() => window.written), '  code sample\n');
+  assert.equal(await p.locator('.body').count(), 0);
+  await incoming(p, 'unread after reload test');
+  await count(p, 1);
+  await p.tap('#seal');
+  await p.locator('.cover').first().tap();
+  await count(p, 0);
+  await incoming(p, 'temporary');
+  await count(p, 1);
+  assert.equal(await p.evaluate(() => localStorage.getItem('mc-unread-v1')), null);
+  await p.reload();
+  await p.waitForSelector('article');
+  await count(p, 0);
+});
+test('后台、搜索隐藏及弹窗期间 NEW 不消失，恢复后转为未读点，删除自动清理', async (t) => {
+  const p = await room(t, 1200);
+  await p.waitForSelector('#sync.live');
+  await p.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await incoming(p, 'background');
+  await count(p, 1);
+  await p.waitForTimeout(5200);
+  assert.equal(await p.locator('.new-badge').count(), 1);
+  await p.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await p.click('#find');
+  await p.fill('#search', 'zzzz');
+  await p.waitForTimeout(5200);
+  await p.click('#find');
+  await p.waitForSelector('.new-badge');
+  await p.click('#settings');
+  await p.waitForTimeout(5200);
+  assert.equal(await p.locator('.new-badge').count(), 1);
+  await p.click('#cancel');
+  await p.waitForSelector('.unread-dot', { timeout: 7600 });
+  await count(p, 1);
+  await p.getByTitle('更多操作').click();
+  await p.getByText('删除消息', { exact: true }).click();
+  await p.click('#ok');
+  await count(p, 0);
+});
+test('两个独立浏览器环境互发消息，已读只影响本机，清空后两端同步归零', async (t) => {
+  const password = crypto.randomUUID();
+  const a = await room(t, 390, false, true, password);
+  await a.waitForSelector('#empty');
+  await a.fill('#msg', 'old');
+  await a.tap('#send');
+  await a.waitForSelector('article');
+  const device = await a.context().browser().newContext({ ignoreHTTPSErrors: true });
+  const b = await device.newPage();
+  b.setDefaultTimeout(7500);
+  await b.goto(a.url());
+  await b.fill('#password', password);
+  await b.check('#personal');
+  await b.click('#enter');
+  await b.waitForSelector('article');
+  await count(b, 0);
+  await b.fill('#msg', 'from desktop');
+  await b.click('#send');
+  await count(a, 1);
+  await count(b, 0);
+  await a.fill('#msg', 'from phone');
+  await a.tap('#send');
+  await count(b, 1);
+  await count(a, 1);
+  await a
+    .locator('article')
+    .filter({ has: a.locator('.new-badge,.unread-dot') })
+    .getByTitle('更多操作')
+    .tap();
+  await a.getByText('标为已读', { exact: true }).tap();
+  await count(a, 0);
+  await count(b, 1);
+  await incoming(a, 'shared');
+  await count(a, 1);
+  await count(b, 2);
+  await b.click('#settings');
+  await b.getByText('清空全部消息', { exact: true }).click();
+  await b.click('#ok');
+  await count(a, 0);
+  await count(b, 0);
+  await a.waitForSelector('#empty');
+  await b.waitForSelector('#empty');
+  await device.close();
 });

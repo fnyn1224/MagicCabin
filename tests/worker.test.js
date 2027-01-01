@@ -115,6 +115,19 @@ test('首次加载不挂载密码框，图标可用且临时预览已移除', as
   const html = await home.text();
   assert.match(html, /<template id="loginForm">[\s\S]*?type="password"[\s\S]*?<\/template>/);
   assert.doesNotMatch(html.replace(/<template[^>]*>[\s\S]*?<\/template>/g, ''), /type="password"/);
+  assert.doesNotMatch(html, /id="sound"/);
+  const unreadIcon = await mf.dispatchFetch(origin + '/favicon-unread.svg');
+  assert.equal(unreadIcon.status, 200);
+  assert.match(unreadIcon.headers.get('Content-Type'), /^image\/svg\+xml/);
+  assert.match(await unreadIcon.text(), /<circle [^>]*#f43f5e/);
+  for (const file of ['/app.js', '/unread.js']) {
+    const asset = await mf.dispatchFetch(origin + file);
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get('Content-Type'), /^text\/javascript/);
+    const script = await asset.text();
+    assert.equal(script, await readFile('public' + file, 'utf8'));
+    assert.doesNotMatch(script, /AudioContext/);
+  }
   for (const path of ['/logo.svg', '/favicon.svg', '/favicon.ico']) {
     assert.ok(html.includes('"' + path + '"'));
     const asset = await mf.dispatchFetch(origin + path);

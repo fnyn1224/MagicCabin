@@ -1,3 +1,4 @@
+import { inbox, watchNew } from './unread.js';
 import { language, tokenize } from './code.js';
 const $ = (id) => document.getElementById(id);
 const icons = {
@@ -15,8 +16,6 @@ const icons = {
   more: 'M4 12h1m6 0h1m6 0h1',
   send: 'M3 3l18 9-18 9 3-9zM6 12h8',
   check: 'M4 13l5 5L20 6',
-  sound: 'M3 9h4l6-5v16l-6-5H3zM16 8q4 4 0 8M19 5q6 7 0 14',
-  mute: 'M3 9h4l6-5v16l-6-5H3zM17 10l4 4m0-4-4 4',
 };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg',
@@ -98,7 +97,7 @@ function save(s) {
     try {
       localStorage.setItem(
         'mc-prefs',
-        JSON.stringify({ nick: $('nick').value, mode: s.mode, sound: s.sound, tag: s.tag }),
+        JSON.stringify({ nick: $('nick').value, mode: s.mode, tag: s.tag }),
       );
     } catch {}
 }
@@ -253,11 +252,19 @@ function settings(s) {
     },
     'danger',
   );
+  const readAll = button('全部标为已读', () => {
+    panel.close();
+    s.inbox.read(new Set(s.unread));
+    toast('已全部标为已读');
+  });
+  readAll.id = 'readAll';
+  readAll.disabled = !s.unread.size;
   clear.disabled = !s.rows.length;
   dialog('小屋设置', [
     label,
     node('small', '', s.personal ? '个人设备 · 保留本机偏好' : '临时设备 · 不保留本机偏好'),
     node('small', '', '封印仅用于防窥，正文未端到端加密。持有暗号的人均能修改或删除消息。'),
+    readAll,
     ...(s.canImport ? [button('导入旧 KV 记录', () => importLegacy(s))] : []),
     clear,
     button('退出小屋', async () => {
@@ -288,6 +295,14 @@ function format(s, item) {
 function more(s, item) {
   const code = format(s, item);
   dialog('消息操作', [
+    ...(s.unread.has(item.id)
+      ? [
+          button('标为已读', () => {
+            panel.close();
+            s.inbox.read(new Set([item.id]));
+          }),
+        ]
+      : []),
     button('编辑标签', () => changeTag(s, item)),
     button(code ? '按普通文本显示' : '按代码显示', () => {
       panel.close();
@@ -332,6 +347,10 @@ function toggle(s, id, open, auto = false) {
     s.timers.set(id, setTimeout(hide, 5000));
   }
 }
+function reveal(s, id) {
+  toggle(s, id, true);
+  s.inbox.read(new Set([id]));
+}
 function sealAll(s) {
   for (const id of [...s.open]) toggle(s, id, false);
 }
@@ -340,6 +359,7 @@ async function copy(s, card, b) {
   try {
     await navigator.clipboard.writeText(card.item.text);
     if (!isCurrent(s)) return;
+    s.inbox.read(new Set([card.item.id]));
     b.classList.add('done');
     b.replaceChildren(icon('check'), node('span', '', '已复制'));
     toast('正文已复制');
@@ -368,7 +388,7 @@ function renderBody(s, card) {
   eye.title = open ? '重新封印' : '解封查看';
   eye.setAttribute('aria-label', eye.title);
   if (!open) {
-    const cover = button('轻点解封', () => toggle(s, id, true), 'cover', 'spark');
+    const cover = button('轻点解封', () => reveal(s, id), 'cover', 'spark');
     cover.append('轻点解封');
     wrap.replaceChildren(cover);
     return;
@@ -414,7 +434,11 @@ function makeCard(s, item) {
     line = node('div', 'line'),
     actions = node('div', 'actions line');
   card.item = item;
-  const eye = button('查看', () => toggle(s, item.id, !s.open.has(item.id)), 'eye');
+  const eye = button(
+    '查看',
+    () => (s.open.has(item.id) ? toggle(s, item.id, false) : reveal(s, item.id)),
+    'eye',
+  );
   const b = button('复制正文', () => copy(s, card, b), 'copy', 'copy');
   b.append(node('span', '', '复制'));
   actions.append(
@@ -492,7 +516,10 @@ function draw(s) {
     highlight(nick, m.nick, s.query);
     const time = node('time', '', timeText(m.timestamp));
     time.title = new Date(m.timestamp).toLocaleString();
-    meta.replaceChildren(nick, time);
+    const stamp = node('span', 'stamp');
+    stamp.append(time);
+    meta.replaceChildren(nick, stamp);
+    showBadge(s, card);
     if (m.tag) {
       const t = pill(
         m.tag,
@@ -513,30 +540,47 @@ function draw(s) {
     }
   $('empty').hidden = !!visible.size;
   $('empty').textContent = s.rows.length ? '没有匹配的咒语' : '✨ 这里还没有咒语';
+  s.watcher.refresh();
 }
-
-let audio;
-function unlock() {
-  try {
-    audio ??= new AudioContext();
-    audio.resume().catch(() => {});
-  } catch {}
+function showBadge(s, card) {
+  const id = card.item.id;
+  const fresh = s.fresh.has(id);
+  const avatar = card.querySelector('.avatar');
+  const stamp = card.querySelector('.stamp');
+  const existing = stamp.querySelector('.new-badge');
+  if (!fresh) existing?.remove();
+  if (fresh && !existing) {
+    const badge = node('span', 'new-badge', 'NEW');
+    badge.setAttribute('aria-label', '新消息，未读');
+    stamp.append(badge);
+  }
+  const dot = avatar.querySelector('.unread-dot');
+  if (s.unread.has(id) && !fresh) {
+    if (!dot) {
+      const mark = node('span', 'unread-dot');
+      mark.title = '未读';
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', '未读');
+      avatar.append(mark);
+    }
+  } else dot?.remove();
 }
-function chime() {
-  try {
-    const o = audio.createOscillator(),
-      g = audio.createGain();
-    o.connect(g).connect(audio.destination);
-    o.frequency.value = 740;
-    g.gain.setValueAtTime(0.07, audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.19);
-    o.start();
-    o.stop(audio.currentTime + 0.2);
-  } catch {}
+function tabCount(count) {
+  const title = count ? '(' + count + ') MagicCabin' : 'MagicCabin';
+  if (document.title !== title) document.title = title;
+  const favicon = $('favicon');
+  const href = count ? '/favicon-unread.svg' : '/favicon.svg';
+  if (favicon.getAttribute('href') !== href) favicon.setAttribute('href', href);
 }
-function sound(s) {
-  $('sound').replaceChildren(icon(s.sound ? 'sound' : 'mute'), s.sound ? '通知开' : '通知关');
-  $('sound').setAttribute('aria-pressed', String(s.sound));
+function updateUnread(s, state) {
+  if (!isCurrent(s)) return;
+  const ids = new Set(s.rows.map((m) => m.id));
+  s.fresh = new Set(state.fresh.filter((id) => ids.has(id)));
+  s.unread = new Set([...s.fresh, ...state.dots.filter((id) => ids.has(id))]);
+  tabCount(s.unread.size);
+  if ($('readAll')) $('readAll').disabled = !s.unread.size;
+  for (const card of s.cards.values()) showBadge(s, card);
+  s.watcher.refresh();
 }
 function status(s) {
   if (!isCurrent(s)) return;
@@ -559,24 +603,19 @@ function apply(s, data) {
   for (const id of s.open) if (!ids.has(id)) toggle(s, id, false);
   const fresh = s.rev < 0 ? [] : data.messages.filter((m) => !before.has(m.id));
   const top = flow.scrollTop < 30;
+  const known = { rev: s.rev, ids: before };
   s.rows = data.messages;
   s.rev = data.rev;
   draw(s);
+  s.inbox.sync(data, s.own, known);
   if (s.rev > 0) s.canImport = false;
   if (!s.rows.length) $('new').hidden = true;
   if (!fresh.length) return;
-  if (document.hidden) {
-    const count = fresh.filter((m) => !s.own.has(m.id)).length;
-    if (count && s.sound) {
-      s.unread += count;
-      document.title = '(' + s.unread + ') MagicCabin';
-      chime();
-    }
-  } else if (s.mode !== 'sealed') {
+  if (!document.hidden && s.mode !== 'sealed') {
     for (const m of fresh) toggle(s, m.id, true, s.mode === 'preview');
   }
   if (top) flow.scrollTop = 0;
-  else $('new').hidden = false;
+  else if (fresh.some((m) => !s.own.has(m.id))) $('new').hidden = false;
 }
 async function sync(s, manual = false) {
   if (!isCurrent(s)) return;
@@ -696,7 +735,8 @@ function begin(info) {
     filter: '',
     ws: null,
     attempt: 0,
-    unread: 0,
+    unread: new Set(),
+    fresh: new Set(),
     draft: 0,
     personal: info.personal,
     deadline: Date.now() + info.remaining,
@@ -712,8 +752,12 @@ function begin(info) {
     '小巫师_' + Math.floor(Math.random() * 900 + 100)
   ).slice(0, 20);
   s.mode = prefs.mode || 'sealed';
-  s.sound = prefs.sound ?? true;
-  sound(s);
+  s.inbox = inbox(
+    s.personal,
+    (state) => updateUnread(s, state),
+    () => toast('未读状态暂时仅保留在当前页面'),
+  );
+  s.watcher = watchNew(flow, panel, s);
   setTag(s, prefs.tag || '');
   $('entry').hidden = true;
   $('entry').replaceChildren();
@@ -733,6 +777,8 @@ function begin(info) {
 function end(s, why) {
   if (!isCurrent(s)) return;
   current = null;
+  s.watcher.close();
+  s.inbox.close();
   clearInterval(s.tick);
   clearTimeout(s.expiry);
   clearTimeout(s.reconnect);
@@ -754,7 +800,7 @@ function end(s, why) {
     $('searchbar').hidden =
       true;
   $('send').disabled = false;
-  document.title = 'MagicCabin';
+  tabCount(0);
   showLogin(why);
 }
 async function send(s, job) {
@@ -783,6 +829,8 @@ async function send(s, job) {
     const result = await api('send', job.body, s);
     if (!isCurrent(s)) return;
     s.own.add(result.id);
+    // A second tab or a lost response can deliver the snapshot before this acknowledgement.
+    if (s.personal || s.unread.has(result.id)) s.inbox.read(new Set([result.id]));
     if (s.own.size > 500) s.own.delete(s.own.values().next().value);
     s.pending = null;
     $('failed').hidden = true;
@@ -869,16 +917,6 @@ $('seal').onclick = () => {
   sealAll(current);
   toast('已全部封印');
 };
-$('sound').onclick = () => {
-  const s = current;
-  s.sound = !s.sound;
-  sound(s);
-  save(s);
-  if (s.sound) {
-    unlock();
-    chime();
-  }
-};
 $('expand').onclick = () => {
   setExpanded(!msg.classList.contains('large'));
   msg.focus();
@@ -916,15 +954,11 @@ msg.onkeydown = (e) => {
     if (!e.repeat) send(current);
   }
 };
-document.addEventListener('pointerdown', () => {
-  if (!audio) unlock();
-});
 function resume() {
   const s = current;
   if (!s || document.hidden) return;
   if (Date.now() >= s.deadline) return end(s, '登录已到期');
-  s.unread = 0;
-  document.title = 'MagicCabin';
+  s.watcher.refresh();
   if (s.ws && Date.now() - s.last > 55000) {
     const old = s.ws;
     s.ws = null;

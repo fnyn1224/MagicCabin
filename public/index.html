@@ -8,7 +8,7 @@
     />
     <title>MagicCabin</title>
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
+    <link id="favicon" rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
@@ -72,7 +72,6 @@
           <div class="line identity">
             <span class="avatar">我</span>
             <input id="nick" maxlength="20" aria-label="设备昵称" placeholder="设备昵称" />
-            <button id="sound" aria-label="通知"></button>
             <button id="expand" aria-label="展开输入框" aria-controls="msg"></button>
           </div>
           <div id="failed" hidden>
