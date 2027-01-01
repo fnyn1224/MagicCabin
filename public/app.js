@@ -115,7 +115,28 @@ async function api(path, body, s = null) {
     throw Object.assign(Error(data?.error || '服务暂不可用'), { status: res.status });
   return data;
 }
+// A dialog's padding and its backdrop both target the dialog itself.
+function onBackdrop(event) {
+  if (event.target !== panel) return false;
+  const { left, right, top, bottom } = panel.getBoundingClientRect();
+  return (
+    event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+  );
+}
+let dismissOnBackdrop = false;
+let startedOutside = false;
+panel.addEventListener('pointerdown', (e) => {
+  startedOutside = dismissOnBackdrop && e.isPrimary && e.button === 0 && onBackdrop(e);
+});
+panel.addEventListener('pointercancel', () => {
+  startedOutside = false;
+});
+panel.addEventListener('click', (e) => {
+  if (startedOutside && dismissOnBackdrop && onBackdrop(e)) panel.close();
+  startedOutside = false;
+});
 function dialog(title, items, ok, submit, danger = false) {
+  dismissOnBackdrop = startedOutside = false;
   $('heading').textContent = title;
   $('fields').replaceChildren(...items);
   $('ok').hidden = !ok;
@@ -235,6 +256,7 @@ function settings(s) {
       }
     }),
   ]);
+  dismissOnBackdrop = true;
 }
 async function mutate(s, action, body) {
   if (!isCurrent(s)) return;
@@ -389,8 +411,15 @@ function makeCard(s, item) {
   card.append(line, node('div'));
   return card;
 }
-function pill(t, fn) {
-  const b = button('#' + t, fn, 'pill');
+function pill(t, fn, query = '') {
+  const label = '#' + t;
+  const b = button(label, fn, 'pill');
+  if (query) {
+    // Keep inline highlights together inside the flex button.
+    const content = node('span');
+    highlight(content, label, query);
+    b.replaceChildren(content);
+  }
   b.dataset.t = String([...t].reduce((a, c) => a + c.codePointAt(0), 0) % 5);
   return b;
 }
@@ -450,11 +479,14 @@ function draw(s) {
     time.title = new Date(m.timestamp).toLocaleString();
     meta.replaceChildren(nick, time);
     if (m.tag) {
-      const t = pill(m.tag, () => {
-        setTag(s, m.tag);
-        msg.focus();
-      });
-      highlight(t, '#' + m.tag, s.query);
+      const t = pill(
+        m.tag,
+        () => {
+          setTag(s, m.tag);
+          msg.focus();
+        },
+        s.query,
+      );
       meta.append(t);
     }
     if (changed) renderBody(s, card);
