@@ -149,3 +149,54 @@ test('微尘封印背景随 Worker 提供，不依赖消息内容', async (t) =>
   assert.match(dust.headers.get('Content-Type'), /^image\/svg\+xml/);
   assert.equal(await dust.text(), await readFile('public/dust.svg', 'utf8'));
 });
+
+test('会话检查返回实际设备模式，退出后不可继续写入', async (t) => {
+  const mf = new Miniflare(options(config));
+  t.after(() => mf.dispose());
+  for (const personal of [false, true]) {
+    const res = await call(mf, 'login', { password, personal });
+    const cookie = res.headers.get('Set-Cookie').split(';')[0];
+    const state = await call(mf, 'session', null, cookie);
+    assert.match(state.headers.get('Cache-Control'), /no-store/);
+    const info = await state.json();
+    assert.equal(info.personal, personal);
+    assert.equal(info.stage, 'test');
+    assert.ok(info.remaining > (personal ? 29 * 86400 : 29 * 60) * 1000);
+    assert.ok(info.remaining <= (personal ? 30 * 86400 : 30 * 60) * 1000);
+    await call(mf, 'logout', {}, cookie);
+    assert.equal((await (await call(mf, 'session', null, cookie)).json()).remaining, 0);
+    const job = { text: '已退出', clientMessageId: crypto.randomUUID() };
+    assert.equal((await call(mf, 'send', job, cookie)).status, 401);
+  }
+});
+
+test('请求方式、格式和正文长度校验失败时不改动房间', async (t) => {
+  const mf = new Miniflare(options(config));
+  t.after(() => mf.dispose());
+  const cookie = await login(mf);
+  assert.equal((await call(mf, 'send', null, cookie)).status, 405);
+  assert.equal((await call(mf, 'stream', null, cookie)).status, 426);
+  for (const [type, body, status] of [
+    ['text/plain', '{}', 415],
+    ['application/json', '{', 400],
+    ['application/json', '[]', 400],
+  ]) {
+    const res = await mf.dispatchFetch(origin + '/api/send', {
+      method: 'POST',
+      headers: { origin, cookie, 'Content-Type': type },
+      body,
+    });
+    assert.equal(res.status, status);
+  }
+  const job = { text: '字'.repeat(10923), clientMessageId: crypto.randomUUID() };
+  assert.equal((await call(mf, 'send', job, cookie)).status, 413);
+  assert.deepEqual(await (await call(mf, 'messages', null, cookie)).json(), {
+    rev: 0,
+    messages: [],
+  });
+  job.text = '字'.repeat(10922) + 'ok';
+  assert.equal((await call(mf, 'send', job, cookie)).status, 200);
+  const snapshot = await (await call(mf, 'messages', null, cookie)).json();
+  assert.equal(snapshot.rev, 1);
+  assert.equal(snapshot.messages[0].text, job.text);
+});

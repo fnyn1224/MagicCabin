@@ -136,8 +136,10 @@ panel.addEventListener('click', (e) => {
   if (startedOutside && dismissOnBackdrop && onBackdrop(e)) panel.close();
   startedOutside = false;
 });
-function dialog(title, items, ok, submit, danger = false) {
-  dismissOnBackdrop = startedOutside = false;
+function dialog(title, items, ok, submit, { danger = false, dismiss = !ok } = {}) {
+  // A menu can replace itself with a confirmation while the same dialog stays open.
+  startedOutside = false;
+  dismissOnBackdrop = dismiss && !danger;
   $('heading').textContent = title;
   $('fields').replaceChildren(...items);
   $('ok').hidden = !ok;
@@ -169,14 +171,20 @@ function changeTag(s, item) {
   const options = node('div', 'choices');
   for (const t of new Set(s.rows.map((m) => m.tag).filter(Boolean)))
     options.append(button('#' + t, () => (input.value = t), 'pill'));
-  dialog(item ? '编辑标签' : '发送标签', [input, options], '确定', () => {
-    const tag = input.value.trim().replace(/^#/, '');
-    if (item) mutate(s, 'update-tag', { id: item.id, previous: item.tag, tag });
-    else {
-      setTag(s, tag);
-      msg.focus();
-    }
-  });
+  dialog(
+    item ? '编辑标签' : '发送标签',
+    [input, options],
+    '确定',
+    () => {
+      const tag = input.value.trim().replace(/^#/, '').trim();
+      if (item) mutate(s, 'update-tag', { id: item.id, previous: item.tag, tag });
+      else {
+        setTag(s, tag);
+        msg.focus();
+      }
+    },
+    { dismiss: !item },
+  );
   input.focus();
 }
 function setTag(s, tag) {
@@ -206,7 +214,7 @@ function importLegacy(s) {
       }
       sync(s);
     },
-    true,
+    { danger: true },
   );
 }
 function settings(s) {
@@ -234,7 +242,7 @@ function settings(s) {
         ['将删除全部 ' + s.rows.length + ' 条消息，包括当前筛选之外的内容。无法撤销。'],
         '确认清空',
         () => mutate(s, 'clear', { rev }),
-        true,
+        { danger: true },
       );
     },
     'danger',
@@ -257,7 +265,6 @@ function settings(s) {
       }
     }),
   ]);
-  dismissOnBackdrop = true;
 }
 async function mutate(s, action, body) {
   if (!isCurrent(s)) return;
@@ -291,7 +298,7 @@ function more(s, item) {
           ['所有设备都会移除这条消息，无法撤销。'],
           '删除',
           () => mutate(s, 'delete', { id: item.id }),
-          true,
+          { danger: true },
         ),
       'danger',
     ),
@@ -312,7 +319,7 @@ function toggle(s, id, open, auto = false) {
     const hide = () => {
       if (!isCurrent(s)) return;
       const selection = window.getSelection();
-      if (card && !selection.isCollapsed && card.contains(selection.anchorNode))
+      if (selection && !selection.isCollapsed && s.cards.get(id)?.contains(selection.anchorNode))
         s.timers.set(id, setTimeout(hide, 500));
       else toggle(s, id, false);
     };
@@ -334,7 +341,7 @@ async function copy(s, card, b) {
     if (!isCurrent(s) || !card.isConnected || document.hidden) return;
     if (s.open.has(card.item.id)) {
       s.long.add(card.item.id);
-      toggle(s, card.item.id, true);
+      renderBody(s, card);
       window.getSelection().selectAllChildren(card.querySelector('.body'));
       toast('剪贴板不可用，已选中正文，请手动复制');
     } else toast('浏览器禁止复制，请先展开再手动选取');
@@ -390,7 +397,8 @@ function renderBody(s, card) {
       button(expanded ? '收起' : '展开全文', () => {
         if (expanded) s.long.delete(id);
         else s.long.add(id);
-        toggle(s, id, true);
+        // Expanding a preview changes the layout, not its auto-seal deadline.
+        renderBody(s, card);
       }),
     );
   }
@@ -671,6 +679,7 @@ function begin(info) {
     own: new Set(),
     query: '',
     filter: '',
+    ws: null,
     attempt: 0,
     unread: 0,
     draft: 0,
@@ -813,7 +822,7 @@ async function login(e) {
   submit.disabled = true;
   $('error').textContent = '';
   try {
-    const info = await api('login', {
+    await api('login', {
       password: $('password').value,
       personal: $('personal').checked,
     });
@@ -821,7 +830,7 @@ async function login(e) {
     const check = await api('session');
     if (!check.remaining) throw Error('无法保持登录，请允许本站 Cookie');
     $('password').value = '';
-    begin(info);
+    begin(check);
   } catch (e) {
     $('error').textContent = e.message;
   } finally {
