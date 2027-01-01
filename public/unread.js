@@ -169,17 +169,27 @@ export function visibleEnough(card, area) {
   );
 }
 
+const newDuration = 30_000;
+const idleDuration = 30_000;
+
 export function watchNew(flow, panel, session) {
+  let focused = document.hasFocus();
+  let activeUntil = focused && !document.hidden ? performance.now() + idleDuration : 0;
+  const inputs = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
   const clocks = new Map();
   let frame,
     timer,
     stopped = false;
-  function measure() {
+  function measure(resume = false) {
+    cancelAnimationFrame(frame);
     frame = null;
     clearTimeout(timer);
     if (stopped) return;
     const now = performance.now();
-    const paused = document.hidden || panel.open;
+    const previousDeadline = activeUntil;
+    if (resume === true) activeUntil = now + idleDuration;
+    const paused = !focused || document.hidden || panel.open;
+    const idle = now >= activeUntil;
     const area = !paused && flow.getBoundingClientRect();
     const due = new Set();
     let wait = Infinity;
@@ -188,18 +198,19 @@ export function watchNew(flow, panel, session) {
         clocks.delete(id);
         continue;
       }
-      if (clock.start != null) clock.left -= now - clock.start;
+      // A suspended tab may wake long after the idle deadline.
+      if (clock.start != null) clock.left -= Math.min(now, previousDeadline) - clock.start;
       clock.start = null;
       if (paused) continue;
       const card = session.cards.get(id);
       if (!card || !visibleEnough(card.getBoundingClientRect(), area)) {
-        clock.left = 5000;
+        clock.left = newDuration;
       } else if (clock.left <= 0) {
         due.add(id);
         clocks.delete(id);
-      } else {
+      } else if (!idle) {
         clock.start = now;
-        wait = Math.min(wait, clock.left);
+        wait = Math.min(wait, clock.left, activeUntil - now);
       }
     }
     if (wait < Infinity) timer = setTimeout(measure, Math.ceil(wait));
@@ -208,6 +219,22 @@ export function watchNew(flow, panel, session) {
   function schedule() {
     if (!stopped && frame == null && clocks.size) frame = requestAnimationFrame(measure);
   }
+  function activity(event) {
+    if (!event.isTrusted || !focused || document.hidden) return;
+    const now = performance.now();
+    // Settle the old interval before extending it. Pointer movement while
+    // already active only updates a deadline and never forces layout.
+    if (now >= activeUntil && clocks.size) measure(true);
+    else activeUntil = now + idleDuration;
+  }
+  function focusChanged(event) {
+    focused = event.type === 'focus';
+    measure();
+  }
+  for (const type of inputs)
+    window.addEventListener(type, activity, { passive: true, capture: true });
+  window.addEventListener('focus', focusChanged);
+  window.addEventListener('blur', focusChanged);
   const sizes = new ResizeObserver(schedule);
   sizes.observe(flow);
   sizes.observe(flow.firstElementChild);
@@ -218,13 +245,16 @@ export function watchNew(flow, panel, session) {
   return {
     refresh() {
       for (const id of session.fresh)
-        if (!clocks.has(id)) clocks.set(id, { left: 5000, start: null });
+        if (!clocks.has(id)) clocks.set(id, { left: newDuration, start: null });
       schedule();
     },
     close() {
       stopped = true;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
+      for (const type of inputs) window.removeEventListener(type, activity, true);
+      window.removeEventListener('focus', focusChanged);
+      window.removeEventListener('blur', focusChanged);
       dialog.disconnect();
       sizes.disconnect();
       flow.removeEventListener('scroll', schedule);

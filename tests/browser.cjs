@@ -313,7 +313,11 @@ test('个人模式保留角标，跨标签页同步已读，刷新后补收离�
   assert.equal(await p.locator('.unread-dot').count(), 0);
   await p.evaluate(() => window.dispatchEvent(new Event('focus')));
   await count(p, 1);
-  await p.waitForSelector('.unread-dot', { timeout: 8500 });
+  // Idle time must not consume the last seconds of NEW. A real touch resumes it.
+  await p.waitForTimeout(31000);
+  assert.equal(await p.locator('.new-badge').count(), 1);
+  await p.tap('article:first-child .avatar');
+  await p.waitForSelector('.unread-dot', { timeout: 35000 });
   assert.equal(await p.locator('.new-badge').count(), 0);
   await count(p, 1);
   const local = await p.evaluate((k) => localStorage.getItem(k), key);
@@ -336,12 +340,10 @@ test('个人模式保留角标，跨标签页同步已读，刷新后补收离�
   await tab.close();
   const url = p.url();
   await p.goto('about:blank');
-  const res = await p
-    .context()
-    .request.post(url + 'api/send', {
-      headers: { origin: new URL(url).origin },
-      data: { text: 'away', clientMessageId: crypto.randomUUID() },
-    });
+  const res = await p.context().request.post(url + 'api/send', {
+    headers: { origin: new URL(url).origin },
+    data: { text: 'away', clientMessageId: crypto.randomUUID() },
+  });
   assert.equal(res.status(), 200);
   await p.goto(url);
   await count(p, 1);
@@ -396,7 +398,7 @@ test('临时模式下自动展示不算已读，复制失败不清除，复制�
   await p.waitForSelector('article');
   await count(p, 0);
 });
-test('后台、搜索隐藏及弹窗期间 NEW 不消失，恢复后转为未读点，删除自动清理', async (t) => {
+test('后台、搜索隐藏、弹窗及窗口失焦期间 NEW 不消失，恢复后转为未读点，删除自动清理', async (t) => {
   const p = await room(t, 1200);
   await p.waitForSelector('#sync.live');
   await p.evaluate(() => {
@@ -420,7 +422,14 @@ test('后台、搜索隐藏及弹窗期间 NEW 不消失，恢复后转为未读
   await p.waitForTimeout(5200);
   assert.equal(await p.locator('.new-badge').count(), 1);
   await p.click('#cancel');
-  await p.waitForSelector('.unread-dot', { timeout: 7600 });
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await p.waitForTimeout(31000);
+  assert.equal(await p.locator('.new-badge').count(), 1);
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.waitForTimeout(500);
+  assert.equal(await p.locator('.new-badge').count(), 1);
+  await p.keyboard.press('Shift');
+  await p.waitForSelector('.unread-dot', { timeout: 35000 });
   await count(p, 1);
   await p.getByTitle('更多操作').click();
   await p.getByText('删除消息', { exact: true }).click();
