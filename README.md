@@ -1,259 +1,108 @@
-# 🏡 MagicCabin
+# 🪄 MagicCabin · 2.0.0-rc.1
 
-> A lightweight anonymous chat room powered by **Cloudflare Workers + KV**
+一个独立的单房间 Web 文本传输工具。打开地址，输入共享暗号，在另一台设备点击「复制」。沿用魔法小屋的消息卡片、标签、封印和底部输入区。无需账号系统、客户端、外部 CDN 或第三方接口。
 
-MagicCabin 是一个 **极简、可自部署的匿名聊天室**，无需服务器，仅依赖 Cloudflare Workers 和 KV 即可运行。
+**使用边界**　适合本人多设备或相互信任的小组。知道暗号的人都能读取、改标签、删除和清空。封印只防旁观，已登录的浏览器和服务端均能读取正文，没有端到端加密。不要传输私钥、助记词等高敏感内容。临时设备退出无法清理操作系统剪贴板、浏览器扩展或截屏。测试站只用模拟数据。
 
-适合：
+## 使用
 
-* 私人聊天室
-* 家庭留言板
-* 小团队交流
-* Serverless 示例项目
+- 新消息默认封印。复制按钮直接复制完整正文，不包含昵称、时间、标签，不改变显示状态。浏览器拒绝写剪贴板时，先点眼睛再手动选取。长文本折叠不影响复制。
+- 仅通过标签按钮或点击现有标签设置发送标签。正文开头的 #、首尾空格、缩进和换行均保留，浏览器文本框会规范化行结束符。UTF-8 正文最多 32 KiB，昵称、标签最多 20 个字符，空白正文和超长内容直接拒绝。
+- 桌面 Enter 发送，Shift+Enter 换行。触屏主指针默认回车换行，点纸飞机发送。输入法选词时不发送。搜索在当前窗口内按昵称、正文或标签匹配，已封印的内容需要展开后才能看到正文高亮。
+- 设置可选择始终封印、新消息预览 5 秒或持续展示新消息。历史消息初次载入和切到后台都会封印。可一键全封印。声音与标题未读提醒依赖已打开页面、浏览器音频授权和后台调度，不是系统推送。
+- 默认临时会话 30 分钟，个人设备 30 天。个人模式在本机记住昵称、标签、通知和显示偏好。消息与草稿不写入网页持久缓存。退出会撤销该会话，个人偏好保留。公用电脑使用临时模式且不要让浏览器保存暗号。
+- 发送失败先核对列表，再点「重试原消息」复用请求编号。网络故障时保留草稿和待重试信息，刷新、退出或会话到期会丢失未发送内容。关闭重试提示后重新发送会生成新编号。
 
----
+## 部署与环境隔离
 
-## 📊 Project Status
+Node.js 推荐 24，npm 使用仓库锁文件。只有开发工具依赖，没有生产 npm 依赖。使用 Cloudflare Workers，支持 SQLite Durable Objects 的账号即可。不需要手工创建 D1、R2、KV 或 DO 命名空间。
 
-![GitHub stars](https://img.shields.io/github/stars/fnyn1224/MagicCabin?style=social)
-![License](https://img.shields.io/github/license/fnyn1224/MagicCabin)
-![Cloudflare Workers](https://img.shields.io/badge/runtime-cloudflare%20workers-orange)
-![Storage](https://img.shields.io/badge/storage-cloudflare%20kv-blue)
+|用途|配置|Worker|命令|
+|---|---|---|---|
+|本机|默认，本地模拟|仅本机|npm run dev|
+|验收|顶层|magiccabin-test|npm run deploy:test|
+|正式|production|magiccabin-prod|npm run deploy:prod|
 
----
+两个环境都绑定自身的 Cabin 类，固定房间 single-room-v1。不同 Worker 使用独立 DO 命名空间、Secret、域名和 Host-only Cookie。不共享其他产品的登录、存储、路由或代码。同账号仍共享平台额度。配置不含账号 ID、生产域名或真实密钥。**环境名不切换账号**，部署必须先选对账号。不要将同一个 Worker 同时交给多个自动发布源。
 
-## ✨ Features
+### 本地与验证
 
-* ⚡ **Serverless** — 基于 Cloudflare Workers
-* 💾 **KV Storage** — 聊天记录存储在 Cloudflare KV
-* 🔒 **Password Protected** — 使用密码进入聊天室
-* 🏷 **Message Tags** — 消息支持标签
-* ✏️ **Edit Tag** — 可以修改消息标签
-* 🗑 **Delete Messages** — 删除单条消息
-* 🧹 **Clear Chat** — 一键清空聊天
-* 📱 **Mobile Friendly** — 移动端适配
-* 🔔 **Notification Support** — 声音 + 标题提醒
-* 🚀 **One Command Deploy**
+在本仓库根目录运行。仅本地调试需要私有的 .dev.vars，在本机编辑器中添加 CHAT_PASSWORD，禁止提交。不要复用线上暗号。
 
----
-
-## 🧱 Tech Stack
-
-| Component   | Technology         |
-| ----------- | ------------------ |
-| Runtime     | Cloudflare Workers |
-| Storage     | Cloudflare KV      |
-| Frontend    | Vanilla JS         |
-| Deploy Tool | Wrangler           |
-
----
-
-# 🚀 Quick Start
-
-## 1 Clone Repo
-
-```bash id="i0ivpo"
-git clone https://github.com/fnyn1224/MagicCabin.git
-cd MagicCabin
+```sh
+npm ci
+npm run check
+npm audit
+npm run dev
 ```
 
----
+check 先检查浏览器脚本，再运行 Wrangler dry-run 和 Node 测试。测试使用独立的内存 SQLite、Miniflare/workerd、模拟 KV 与随机测试 Secret，不调用远程房间。dev 使用本地 Wrangler 存储。在 localhost 打开终端给出的地址；局域网普通 HTTP 不适合验证 Secure Cookie 和剪贴板。
 
-## 2 Create KV Namespace
+### 在另一个 Cloudflare 账号首次正式部署
 
-在 Cloudflare Dashboard 创建 KV。
+在已通过验收的提交根目录执行。下面以 Wrangler 交互式登录为例。如果已配置正式账号专用部署凭据，跳过 login。不要把令牌写入仓库。
 
-推荐名称：
-
-```id="s9ivz6"
-CHAT_KV
-```
-
-记录 Namespace ID。
-
----
-
-## 3 Configure wrangler.toml
-
-```toml id="oy1xyo"
-name = "magic-cabin"
-main = "index.js"
-compatibility_date = "2026-02-25"
-
-[[kv_namespaces]]
-binding = "CHAT_KV"
-id = "你的KV Namespace ID"
-
-[vars]
-CHAT_PASSWORD = "你的聊天室密码"
-```
-
----
-
-## 4 Login Cloudflare
-
-```bash id="gb3fa1"
+```sh
+npm ci
+npm run check
 npx wrangler login
+npx wrangler whoami
 ```
 
----
+核对目标账号，确认 magiccabin-prod 未被其他服务占用。多账号时在当前终端将 CLOUDFLARE_ACCOUNT_ID 设为正式账号 ID。先检查 dry-run 的环境和绑定，再执行后两条写操作。首次部署后直到 Secret 设置成功，API 返回 503。最后一步在交互提示中输入独立强暗号。
 
-## 5 Deploy
-
-```bash id="44rkbi"
-npx wrangler deploy
+```sh
+npx wrangler deploy --env production --dry-run
+npm run deploy:prod
+npx wrangler secret put CHAT_PASSWORD --env production
 ```
 
-部署成功后会得到：
+后续更新同一环境无需重复设置密码；改密使旧 Cookie 不能再读取或写入内容。测试站设置暗号用对应测试账号的 Worker 设置 → Variables and Secrets，类型 Secret，名称 CHAT_PASSWORD。也可使用 `npx wrangler secret put CHAT_PASSWORD --env=""`。不要把密码放进 vars 或命令行参数。
 
-```id="v49o3j"
-https://magic-cabin.xxx.workers.dev
+**GitHub 集成可选**　在正式账号创建或连接 Workers Builds，选择此仓库已验收的发布分支，根目录为仓库根。生产分支指定为发布分支，关闭其他分支自动部署。构建命令 `npm run check`，部署命令 `npm run deploy:prod`。目标 Worker 名必须匹配 production 的 name。将 CHAT_PASSWORD 配到运行时 Secret，不要作为构建变量。初次先手工验收，通过后再开启自动发布。默认命令不指向生产。
+
+### 从旧版 KV 迁移（可选，仅同账号）
+
+新安装直接跳过。默认不读取任何旧库。旧版为 CHAT_KV 的 msgs 数组，不兼容早期试验包的 DO 表。
+
+1. 在旧服务停写后做私有备份，等 KV 缓存收敛，独立核对记录数量、ID、时间和顺序。先在隔离环境用脱敏数据演练。新房间必须从未写入；哪怕清空过也不允许重新导入。旧库为空则跳过迁移。
+2. 仅在私有部署配置副本为相应环境临时添加 KV 绑定 LEGACY 指向旧命名空间，例如正式环境的 `[[env.production.kv_namespaces]]` 下设置 `binding = "LEGACY"` 与旧库 id。给目标 Worker 设置独立随机 Secret `MIGRATION_SECRET`。用临时配置部署，避免自动构建覆盖绑定。绑定存在、尚未导入时禁止正常写入。
+3. 登录目标房间，在设置中选择「导入旧 KV 记录」，输入一次性迁移密钥。服务端只读 msgs，在事务中按原顺序写入，逐字段比对 ID、昵称、正文、标签和时间。重复 ID、空记录、超限或校验失败均回滚，不截断。核对备份、导入条数和样本后移除 LEGACY 和 MIGRATION_SECRET，恢复常规配置。若旧版密码曾写入公开仓库，必须轮换。
+4. 保留旧服务只读及其私有备份直至验收。导入校验只能证明读到的快照一致，无法识别尚未传播的旧写入。跨账号不能直接绑定旧 KV，本项目没有自动跨账号搬运数据的功能。新环境接收写入后禁止直接切回旧 KV，先停写并核对新增数据。
+
+## 架构与同步协议
+
+```mermaid
+flowchart LR
+    A[浏览器] -->|同源 HTTP| B[Worker]
+    B -->|会话和消息请求| C[Cabin DO]
+    C -->|同步事务| D[(内置 SQLite)]
+    C -->|可休眠 WebSocket 版本通知| A
+    C -. 一次性只读 .-> E[可选 LEGACY KV]
 ```
 
----
+- index.js 提供静态内容、安全响应头、方法和同源检查。build.js 将 public 中的三个文件编译进同一个 Worker 模块，不需要额外静态站点或 ASSETS 绑定。src/assets.generated.js 和 dist 都是构建产物。
+- src/cabin.js 处理鉴权、短期会话和可休眠连接。使用随机 256 位 Cookie，Secure、HttpOnly、SameSite=Strict，服务端存放与环境和当前暗号关联的摘要。每个来源地址摘要在 5 分钟窗口内连续失败 8 次后限流。会话过期后无法再读写；推送只包含版本号，旧连接可能在下次通知或重连前保持打开。客户端发送 ping，DO 自动响应，无常驻服务端心跳定时器。
+- src/store.js 管理消息、房间版本、迁移标记和重试凭据。消息按插入序号排序，默认保留最近 100 条，可通过对应环境 MAX_MESSAGES 设置 1–500。降低上限会在后续发送时删除更早记录，变更前先备份。清空只移除消息，不回退版本和去重记录。去重凭据不含正文，有效 24 小时，后续发送时清理。登录时清理到期会话与限流计数。
+- public/app.js 按消息 ID 更新节点。初次连接、重连、恢复前台、手动刷新和收到新版通知都会校验版本。版本未变时仅返回版本号，有变化时取有限快照。断线按指数退避重连，连续失败 3 次后前台约每 20 秒兜底。后台不启动定时拉取。写入成功表示服务端已接收，不代表另一设备已读。
 
-# 🔐 Authentication
+|API|方法|契约|
+|---|---|---|
+|/api/login、/api/logout|POST|password、personal；退出传空对象|
+|/api/session|GET|会话剩余毫秒、环境、设备模式|
+|/api/messages?since=版本|GET|rev 及可选 messages，最新在前|
+|/api/stream|WebSocket|连接时和变更时发送 rev，支持 ping/pong|
+|/api/send|POST|clientMessageId、nick、text、tag。相同编号仅用于相同操作重试|
+|/api/update-tag|POST|id、previous、tag。旧标签冲突返回 409|
+|/api/delete、/api/clear|POST|分别传 id、确认时的 rev。清空冲突返回 409|
+|/api/migrate|POST|需有效登录、临时绑定和独立 secret|
 
-所有 API 需要在 Header 中携带：
+POST 使用同源 JSON，登录态由 Cookie 提供。失败会返回 error。旧版 Authorization 直传暗号的调用需同步升级。
 
-```id="r6m5y6"
-Authorization: YOUR_PASSWORD
-```
+## 验收与回退
 
-密码来源：
+1. 手机和电脑分别登录测试站，双向发送带缩进、空行和特殊字符的样本。锁定时直接复制并粘贴比对，测试拒绝剪贴板权限、中文输入法、切后台封印和长消息折叠。
+2. 断网再恢复，验证改标签、单删、重试和多端同步。只在没有其他用户数据的测试房间验证清空冲突。退出或改密后旧会话应无法读取正文。
+3. 上线前核对 Worker 名、账号、域名、绑定和迁移标签 mc-v1。保留上一个已验证提交。普通代码回退用相同 Worker、相同类名与绑定重新部署兼容提交；涉及 DO 迁移或数据结构变更需另行核对数据恢复点。不要删除 DO 类、重置迁移或用旧 KV 直接覆盖新库。
 
-```id="b3u3y3"
-CHAT_PASSWORD
-```
-
----
-
-# 🧩 API
-
-## Get Messages
-
-```id="86db2x"
-GET /api/messages
-```
-
-返回当前聊天记录。
-
----
-
-## Send Message
-
-```id="8nax5u"
-POST /api/send
-Content-Type: application/json
-```
-
-Example:
-
-```json id="k3c2st"
-{
-  "nick": "Wizard",
-  "text": "Welcome to MagicCabin",
-  "tag": "system"
-}
-```
-
----
-
-## Update Tag
-
-```id="2a3b4f"
-POST /api/update-tag
-```
-
-Example:
-
-```json id="92t48c"
-{
-  "id": "m-xxx",
-  "tag": "important"
-}
-```
-
----
-
-## Delete Message
-
-```id="k8m3pr"
-POST /api/delete
-```
-
----
-
-## Clear Chat
-
-```id="o2e9u1"
-POST /api/clear
-```
-
----
-
-# 🗄 Data Structure
-
-```json id="w1mbot"
-{
-  "id": "m-1700000000-abc",
-  "nick": "nickname",
-  "text": "message",
-  "tag": "tag",
-  "timestamp": 1700000000000
-}
-```
-
-系统默认保留最近 **100 条消息**。
-
----
-
-# 📌 Use Cases
-
-MagicCabin 适合：
-
-* 私人聊天室
-* 小团队沟通
-* 家庭留言板
-* Serverless Demo
-* 临时讨论房间
-
----
-
-# ⚠️ Limitations
-
-该项目定位为 **轻量聊天工具**：
-
-* 不适合高并发
-* 不适合大型聊天室
-* 不适合高安全通信
-
-如果需要扩展：
-
-* WebSocket 实时推送
-* 用户系统
-* 多聊天室
-* 消息搜索
-* 管理后台
-
----
-
-# 🛠 Roadmap
-
-未来可能增加：
-
-* [ ] 多房间支持
-* [ ] SSE 实时推送
-* [ ] 消息搜索
-* [ ] 管理后台
-* [ ] 聊天记录导出
-
----
-
-# 📄 License
-
-MIT License
-
----
-
-⭐ If you like this project, please give it a star.
+许可证见 [LICENSE](LICENSE)。

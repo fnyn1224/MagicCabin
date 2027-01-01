@@ -1,12 +1,38 @@
-name = "magic-cabin"
+name = "magiccabin-test"
 main = "index.js"
-compatibility_date = "2026-02-25"
+compatibility_date = "2026-05-01"
+workers_dev = true
+preview_urls = false
 
-# 这里的 binding 必须和代码里的 env.CHAT_KV 对应
-[[kv_namespaces]]
-binding = "CHAT_KV"
-id = "这里填入你创建的KV空间的ID"
+[build]
+command = "node build.js"
+watch_dir = "public"
 
 [vars]
-# 这里可以设置默认提醒，或者让用户在后台手动添加
-CHAT_PASSWORD = "这里填入你的通关暗号"
+STAGE = "test"
+MAX_MESSAGES = "100"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Cabin"
+
+[[migrations]]
+tag = "mc-v1"
+new_sqlite_classes = ["Cabin"]
+
+[env.production]
+name = "magiccabin-prod"
+workers_dev = true
+preview_urls = false
+
+[env.production.vars]
+STAGE = "production"
+MAX_MESSAGES = "100"
+
+[[env.production.durable_objects.bindings]]
+name = "ROOM"
+class_name = "Cabin"
+
+[[env.production.migrations]]
+tag = "mc-v1"
+new_sqlite_classes = ["Cabin"]

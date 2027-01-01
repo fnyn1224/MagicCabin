@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Miniflare, convertV4MiniflareOptions as options } from 'miniflare';
+import { once } from 'node:events';
+
+const origin = 'https://unit.invalid';
+const password = crypto.randomUUID();
+const config = {
+  modules: true,
+  scriptPath: 'dist/index.js',
+  compatibilityDate: '2026-05-01',
+  durableObjects: { ROOM: { className: 'Cabin', useSQLite: true } },
+  bindings: { STAGE: 'test', CHAT_PASSWORD: password, MAX_MESSAGES: '100' },
+};
+function call(mf, path, body, cookie = '', from = origin) {
+  return mf.dispatchFetch(origin + '/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { origin: from, cookie, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+async function login(mf) {
+  const res = await call(mf, 'login', { password });
+  assert.equal(res.status, 200);
+  const header = res.headers.get('Set-Cookie');
+  assert.match(header, /HttpOnly; Secure; Path=\/; SameSite=Strict; Max-Age=1800/);
+  assert(!header.includes(password));
+  return header.split(';')[0];
+}
+test('隔离 workerd：未配置暗号拒绝访问，错误登录限流', async (t) => {
+  const mf = new Miniflare(options({ ...config, bindings: { STAGE: 'test' } }));
+  t.after(() => mf.dispose());
+  assert.equal((await call(mf, 'session')).status, 503);
+  await mf.setOptions(options(config));
+  for (let i = 0; i < 9; i++)
+    assert.equal((await call(mf, 'login', { password: 'invalid' })).status, i === 8 ? 429 : 401);
+});
+test('隔离 workerd：WebSocket、跨端并发、失效会话及改密', async (t) => {
+  const mf = new Miniflare(options(config));
+  t.after(() => mf.dispose());
+  assert.equal((await call(mf, 'messages')).status, 401);
+  const a = await login(mf),
+    b = await login(mf);
+  assert.notEqual(a, b);
+  assert.equal((await call(mf, 'clear', { rev: 0 }, a, 'https://other.invalid')).status, 403);
+  const ws = async (from) =>
+    mf.dispatchFetch(origin + '/api/stream', {
+      headers: { cookie: b, origin: from, upgrade: 'websocket' },
+    });
+  assert.equal((await ws('https://other.invalid')).status, 403);
+  const stream = (await ws(origin)).webSocket;
+  const next = () =>
+    once(stream, 'message', { signal: AbortSignal.timeout(4000) }).then(([m]) => m.data);
+  const first = next();
+  stream.accept();
+  assert.equal(JSON.parse(await first).rev, 0);
+  const pong = next();
+  stream.send('ping');
+  assert.equal(await pong, 'pong');
+  const changed = next();
+  const send = () => ({ text: 'hello', clientMessageId: crypto.randomUUID() });
+  const firstJob = send();
+  const results = await Promise.all(
+    [firstJob, firstJob, ...Array.from({ length: 19 }, send)].map((m, i) =>
+      call(mf, 'send', m, i % 2 ? a : b),
+    ),
+  );
+  assert(results.every((r) => r.status === 200));
+  assert.deepEqual(JSON.parse(await changed), { rev: 1 });
+  const snapshot = await (await call(mf, 'messages', null, b)).json();
+  assert.equal(snapshot.rev, 20);
+  assert.equal(snapshot.messages.length, 20);
+  assert.equal((await call(mf, 'logout', {}, b)).status, 200);
+  assert.equal((await call(mf, 'messages', null, b)).status, 401);
+  assert.equal((await call(mf, 'messages', null, a)).status, 200);
+  const changedPassword = crypto.randomUUID();
+  await mf.setOptions(
+    options({ ...config, bindings: { ...config.bindings, CHAT_PASSWORD: changedPassword } }),
+  );
+  assert.equal((await call(mf, 'messages', null, a)).status, 401);
+  const loginAfterRotation = await call(mf, 'login', { password });
+  assert.equal(loginAfterRotation.status, 401);
+  const fresh = await call(mf, 'login', { password: changedPassword });
+  assert.equal(fresh.status, 200);
+  const cookie = fresh.headers.get('Set-Cookie').split(';')[0];
+  assert.equal((await (await call(mf, 'messages', null, cookie)).json()).messages.length, 20);
+});
+test('隔离 workerd：旧 KV 只读导入、写入保护与重入拒绝', async (t) => {
+  const secret = crypto.randomUUID();
+  const mf = new Miniflare(
+    options({
+      ...config,
+      kvNamespaces: ['LEGACY'],
+      bindings: { ...config.bindings, MIGRATION_SECRET: secret },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const old = [{ id: 'old-1', tag: 'A', nick: '电脑', text: '   ok\n', timestamp: 123 }];
+  const kv = await mf.getKVNamespace('LEGACY');
+  await kv.put('msgs', JSON.stringify(old));
+  const c = await login(mf);
+  assert.equal((await call(mf, 'clear', { rev: 0 }, c)).status, 409);
+  assert.equal((await call(mf, 'migrate', {}, c)).status, 403);
+  assert.equal((await call(mf, 'migrate', { secret }, c)).status, 200);
+  assert.equal((await call(mf, 'migrate', { secret }, c)).status, 409);
+  assert.deepEqual((await (await call(mf, 'messages', null, c)).json()).messages, old);
+  assert.deepEqual(await kv.get('msgs', 'json'), old);
+});

@@ -1,0 +1,829 @@
+const $ = (id) => document.getElementById(id);
+const icons = {
+  find: 'M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  show: 'M2 12Q12-3 22 12Q12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  hide: 'M3 3l18 18M3 10l-1 2q6 9 14 5M8 6q8-3 14 6l-2 3',
+  seal: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  more: 'M4 12h1m6 0h1m6 0h1',
+  send: 'M3 3l18 9-18 9 3-9zM6 12h8',
+  check: 'M4 13l5 5L20 6',
+  sound: 'M3 9h4l6-5v16l-6-5H3zM16 8q4 4 0 8M19 5q6 7 0 14',
+  mute: 'M3 9h4l6-5v16l-6-5H3zM17 10l4 4m0-4-4 4',
+};
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg',
+    svg = document.createElementNS(ns, 'svg'),
+    p = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  p.setAttribute('d', icons[name]);
+  svg.append(p);
+  return svg;
+}
+function node(tag, cls = '', text = '') {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+function button(label, fn, cls = '', symbol) {
+  const b = node('button', cls);
+  b.type = 'button';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.append(symbol ? icon(symbol) : label);
+  b.onclick = fn;
+  return b;
+}
+function highlight(el, text, query) {
+  el.replaceChildren();
+  if (!query) {
+    el.textContent = text;
+    return;
+  }
+  let from = 0;
+  for (const match of text.matchAll(new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'))) {
+    el.append(text.slice(from, match.index), node('mark', '', match[0]));
+    from = match.index + match[0].length;
+  }
+  el.append(text.slice(from));
+}
+let toastTimer;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = false;
+  toastTimer = setTimeout(() => ($('notice').hidden = true), 3100);
+}
+let current = null;
+const msg = $('msg'),
+  panel = $('panel'),
+  flow = $('flow');
+const isCurrent = (s) => current === s && !!s;
+function read(k) {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function save(s) {
+  if (isCurrent(s) && s.personal)
+    try {
+      localStorage.setItem(
+        'mc-prefs',
+        JSON.stringify({ nick: $('nick').value, mode: s.mode, sound: s.sound, tag: s.tag }),
+      );
+    } catch {}
+}
+try {
+  localStorage.removeItem('chat_token');
+} catch {}
+async function api(path, body, s = null) {
+  const res = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
+    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  if (s && !isCurrent(s)) throw Error('会话已结束');
+  if (res.status === 401 && s) end(s, '登录已失效，请重新进入');
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data)
+    throw Object.assign(Error(data?.error || '服务暂不可用'), { status: res.status });
+  return data;
+}
+function dialog(title, items, ok, submit, danger = false) {
+  $('heading').textContent = title;
+  $('fields').replaceChildren(...items);
+  $('ok').hidden = !ok;
+  $('ok').textContent = ok || '';
+  $('ok').classList.toggle('danger', danger);
+  $('options').onsubmit = (e) => {
+    e.preventDefault();
+    if (ok) {
+      panel.close();
+      submit();
+    }
+  };
+  if (!panel.open) panel.showModal();
+  $('cancel').focus();
+}
+$('cancel').onclick = () => panel.close();
+panel.addEventListener('close', () => {
+  if (!panel.open) {
+    $('fields').replaceChildren();
+    $('options').onsubmit = null;
+  }
+});
+function changeTag(s, item) {
+  const input = node('input');
+  input.maxLength = 20;
+  input.placeholder = '留空清除标签';
+  input.value = item ? item.tag : s.tag;
+  input.setAttribute('aria-label', '标签名称');
+  const options = node('div', 'choices');
+  for (const t of new Set(s.rows.map((m) => m.tag).filter(Boolean)))
+    options.append(button('#' + t, () => (input.value = t), 'pill'));
+  dialog(item ? '编辑标签' : '发送标签', [input, options], '确定', () => {
+    const tag = input.value.trim().replace(/^#/, '');
+    if (item) mutate(s, 'update-tag', { id: item.id, previous: item.tag, tag });
+    else {
+      setTag(s, tag);
+      msg.focus();
+    }
+  });
+  input.focus();
+}
+function setTag(s, tag) {
+  s.tag = tag;
+  $('tag').textContent = '#' + (tag || '标签');
+  save(s);
+}
+function importLegacy(s) {
+  const secret = node('input');
+  secret.type = 'password';
+  secret.autocomplete = 'off';
+  secret.required = true;
+  secret.placeholder = '一次性迁移密钥';
+  dialog(
+    '导入旧 KV 记录？',
+    ['请确认旧服务已停写，并已核对备份。只允许向未使用过的房间导入一次。', secret],
+    '确认导入',
+    async () => {
+      const value = secret.value;
+      secret.value = '';
+      try {
+        const result = await api('migrate', { secret: value }, s);
+        s.canImport = false;
+        toast('已核对并导入 ' + result.count + ' 条消息');
+      } catch (e) {
+        if (isCurrent(s)) toast(e.message);
+      }
+      sync(s);
+    },
+    true,
+  );
+}
+function settings(s) {
+  const label = node('label', '', '新消息显示方式'),
+    select = node('select');
+  for (const [v, t] of [
+    ['sealed', '始终封印'],
+    ['preview', '展示 5 秒后封印'],
+    ['open', '持续展示新消息'],
+  ])
+    select.add(new Option(t, v));
+  select.value = s.mode;
+  select.onchange = () => {
+    s.mode = select.value;
+    sealAll(s);
+    save(s);
+  };
+  label.append(select);
+  const clear = button(
+    '清空全部消息',
+    () => {
+      const rev = s.rev;
+      dialog(
+        '清空整个小屋？',
+        ['将删除全部 ' + s.rows.length + ' 条消息，包括当前筛选之外的内容。无法撤销。'],
+        '确认清空',
+        () => mutate(s, 'clear', { rev }),
+        true,
+      );
+    },
+    'danger',
+  );
+  clear.disabled = !s.rows.length;
+  dialog('小屋设置', [
+    label,
+    node('small', '', s.personal ? '个人设备 · 保留本机偏好' : '临时设备 · 不保留本机偏好'),
+    node('small', '', '封印仅用于防窥，正文未端到端加密。持有暗号的人均能修改或删除消息。'),
+    ...(s.canImport ? [button('导入旧 KV 记录', () => importLegacy(s))] : []),
+    clear,
+    button('退出小屋', async () => {
+      panel.close();
+      sealAll(s);
+      try {
+        await api('logout', {}, s);
+        end(s, '已退出');
+      } catch {
+        if (isCurrent(s)) toast('未能退出，请联网后重试');
+      }
+    }),
+  ]);
+}
+async function mutate(s, action, body) {
+  if (!isCurrent(s)) return;
+  try {
+    await api(action, body, s);
+    toast('操作成功');
+  } catch (e) {
+    if (isCurrent(s)) toast(e.message || '操作未确认');
+  }
+  sync(s);
+}
+function more(s, item) {
+  dialog('消息操作', [
+    button('编辑标签', () => changeTag(s, item)),
+    button(
+      '删除消息',
+      () =>
+        dialog(
+          '删除这条消息？',
+          ['所有设备都会移除这条消息，无法撤销。'],
+          '删除',
+          () => mutate(s, 'delete', { id: item.id }),
+          true,
+        ),
+      'danger',
+    ),
+  ]);
+}
+
+function toggle(s, id, open, auto = false) {
+  clearTimeout(s.timers.get(id));
+  s.timers.delete(id);
+  if (open) s.open.add(id);
+  else {
+    s.open.delete(id);
+    s.long.delete(id);
+  }
+  const card = s.cards.get(id);
+  if (card) renderBody(s, card);
+  if (auto) {
+    const hide = () => {
+      if (!isCurrent(s)) return;
+      const selection = window.getSelection();
+      if (card && !selection.isCollapsed && card.contains(selection.anchorNode))
+        s.timers.set(id, setTimeout(hide, 500));
+      else toggle(s, id, false);
+    };
+    s.timers.set(id, setTimeout(hide, 5000));
+  }
+}
+function sealAll(s) {
+  for (const id of [...s.open]) toggle(s, id, false);
+}
+async function copy(s, card, b) {
+  b.disabled = true;
+  try {
+    await navigator.clipboard.writeText(card.item.text);
+    if (!isCurrent(s)) return;
+    b.classList.add('done');
+    b.replaceChildren(icon('check'), node('span', '', '已复制'));
+    toast('正文已复制');
+  } catch {
+    if (!isCurrent(s) || !card.isConnected || document.hidden) return;
+    if (s.open.has(card.item.id)) {
+      s.long.add(card.item.id);
+      toggle(s, card.item.id, true);
+      window.getSelection().selectAllChildren(card.querySelector('.body'));
+      toast('剪贴板不可用，已选中正文，请手动复制');
+    } else toast('浏览器禁止复制，请先展开再手动选取');
+  } finally {
+    setTimeout(() => {
+      b.disabled = false;
+      b.classList.remove('done');
+      b.replaceChildren(icon('copy'), node('span', '', '复制'));
+    }, 1300);
+  }
+}
+function renderBody(s, card) {
+  const { id, text } = card.item,
+    open = s.open.has(id),
+    wrap = card.lastElementChild;
+  const eye = card.querySelector('.eye');
+  eye.replaceChildren(icon(open ? 'show' : 'hide'));
+  eye.title = open ? '隐藏' : '查看';
+  eye.setAttribute('aria-label', eye.title);
+  if (!open) {
+    const cover = button('点击查看', () => toggle(s, id, true), 'cover', 'seal');
+    cover.append('咒语已封印，点击查看');
+    wrap.replaceChildren(cover);
+    return;
+  }
+  const el = node('div', 'body');
+  highlight(el, text, s.query);
+  wrap.replaceChildren(el);
+  if (text.length > 360 || text.split('\n').length > 8 || el.scrollHeight > 235) {
+    const expanded = s.long.has(id);
+    el.classList.toggle('folded', !expanded);
+    wrap.append(
+      button(expanded ? '收起' : '展开全文', () => {
+        if (expanded) s.long.delete(id);
+        else s.long.add(id);
+        toggle(s, id, true);
+      }),
+    );
+  }
+}
+function makeCard(s, item) {
+  const card = node('article', 'card'),
+    line = node('div', 'line'),
+    actions = node('div', 'actions line');
+  card.item = item;
+  const eye = button('查看', () => toggle(s, item.id, !s.open.has(item.id)), 'eye');
+  const b = button('复制正文', () => copy(s, card, b), 'copy', 'copy');
+  b.append(node('span', '', '复制'));
+  actions.append(
+    eye,
+    b,
+    button('更多操作', () => more(s, card.item), '', 'more'),
+  );
+  line.append(node('span', 'avatar', [...item.nick][0] || '✦'), node('div', 'meta grow'), actions);
+  card.append(line, node('div'));
+  return card;
+}
+function pill(t, fn) {
+  const b = button('#' + t, fn, 'pill');
+  b.dataset.t = String([...t].reduce((a, c) => a + c.codePointAt(0), 0) % 5);
+  return b;
+}
+function timeText(t) {
+  const d = new Date(t),
+    now = new Date(),
+    yesterday = new Date();
+  yesterday.setDate(now.getDate() - 1);
+  const date =
+    d.toDateString() === now.toDateString()
+      ? '今天'
+      : d.toDateString() === yesterday.toDateString()
+        ? '昨天'
+        : d.toLocaleDateString('zh-CN');
+  return date + ' ' + d.toTimeString().slice(0, 5);
+}
+function draw(s) {
+  const tags = [...new Set(s.rows.map((x) => x.tag).filter(Boolean))];
+  if (!tags.includes(s.filter)) s.filter = '';
+  const choose = (t) => {
+    s.filter = t;
+    draw(s);
+    flow.scrollTop = 0;
+  };
+  const filters = $('filters'),
+    left = filters.scrollLeft;
+  filters.replaceChildren(
+    ...['', ...tags].map((t) => {
+      const b = t ? pill(t, () => choose(t)) : button('全部', () => choose(''), 'pill');
+      b.classList.toggle('selected', s.filter === t);
+      return b;
+    }),
+  );
+  filters.scrollLeft = left;
+  const list = $('list'),
+    visible = new Set(),
+    query = s.query.toLowerCase();
+  let cursor = list.firstElementChild;
+  for (const m of s.rows) {
+    if (
+      (s.filter && m.tag !== s.filter) ||
+      ![m.text, m.nick, m.tag].some((v) => v.toLowerCase().includes(query))
+    )
+      continue;
+    visible.add(m.id);
+    const card = s.cards.get(m.id) || makeCard(s, m);
+    s.cards.set(m.id, card);
+    if (cursor !== card) list.insertBefore(card, cursor);
+    cursor = card.nextElementSibling;
+    const changed = card.query !== s.query || card.item.text !== m.text;
+    card.item = m;
+    card.query = s.query;
+    const meta = card.querySelector('.meta'),
+      nick = node('b');
+    highlight(nick, m.nick, s.query);
+    const time = node('time', '', timeText(m.timestamp));
+    time.title = new Date(m.timestamp).toLocaleString();
+    meta.replaceChildren(nick, time);
+    if (m.tag) {
+      const t = pill(m.tag, () => {
+        setTag(s, m.tag);
+        msg.focus();
+      });
+      highlight(t, '#' + m.tag, s.query);
+      meta.append(t);
+    }
+    if (changed) renderBody(s, card);
+  }
+  for (const [id, c] of s.cards)
+    if (!visible.has(id)) {
+      c.remove();
+      s.cards.delete(id);
+    }
+  $('empty').hidden = !!visible.size;
+  $('empty').textContent = s.rows.length ? '没有匹配的咒语' : '✨ 这里还没有咒语';
+}
+
+let audio;
+function unlock() {
+  try {
+    audio ??= new AudioContext();
+    audio.resume().catch(() => {});
+  } catch {}
+}
+function chime() {
+  try {
+    const o = audio.createOscillator(),
+      g = audio.createGain();
+    o.connect(g).connect(audio.destination);
+    o.frequency.value = 740;
+    g.gain.setValueAtTime(0.07, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.19);
+    o.start();
+    o.stop(audio.currentTime + 0.2);
+  } catch {}
+}
+function sound(s) {
+  $('sound').replaceChildren(icon(s.sound ? 'sound' : 'mute'), s.sound ? '通知开' : '通知关');
+  $('sound').setAttribute('aria-pressed', String(s.sound));
+}
+function status(s) {
+  if (!isCurrent(s)) return;
+  const offline = !navigator.onLine || s.failedRead;
+  $('state').textContent = offline
+    ? '同步失败'
+    : s.live
+      ? '已连接'
+      : s.attempt >= 3
+        ? '定时同步'
+        : '连接中';
+  $('sync').className = offline ? 'offline' : s.live ? 'live' : '';
+  $('sync').title = $('state').textContent + ' · 点击同步';
+}
+function apply(s, data) {
+  if (!data.messages || data.rev <= s.rev) return;
+  const before = new Set(s.rows.map((m) => m.id)),
+    ids = new Set(data.messages.map((m) => m.id));
+  for (const id of s.open) if (!ids.has(id)) toggle(s, id, false);
+  const fresh = s.rev < 0 ? [] : data.messages.filter((m) => !before.has(m.id));
+  const top = flow.scrollTop < 30;
+  s.rows = data.messages;
+  s.rev = data.rev;
+  draw(s);
+  if (s.rev > 0) s.canImport = false;
+  if (!s.rows.length) $('new').hidden = true;
+  if (!fresh.length) return;
+  if (document.hidden) {
+    const count = fresh.filter((m) => !s.own.has(m.id)).length;
+    if (count && s.sound) {
+      s.unread += count;
+      document.title = '(' + s.unread + ') MagicCabin';
+      chime();
+    }
+  } else if (s.mode !== 'sealed') {
+    for (const m of fresh) toggle(s, m.id, true, s.mode === 'preview');
+  }
+  if (top) flow.scrollTop = 0;
+  else $('new').hidden = false;
+}
+async function sync(s, manual = false) {
+  if (!isCurrent(s)) return;
+  if (s.sending) return;
+  if (s.busy) {
+    s.again = true;
+    return;
+  }
+  s.busy = true;
+  try {
+    do {
+      s.again = false;
+      const data = await api('messages?since=' + s.rev, null, s);
+      if (!isCurrent(s)) return;
+      apply(s, data);
+      s.failedRead = false;
+      if (manual) toast('已同步');
+    } while (s.again);
+  } catch {
+    if (!isCurrent(s)) return;
+    s.failedRead = true;
+    if (s.rev < 0) $('empty').textContent = '同步失败，点击顶部刷新重试';
+    if (manual) toast('同步失败，请重试');
+  } finally {
+    s.busy = false;
+    status(s);
+  }
+}
+function connect(s) {
+  if (!isCurrent(s) || s.ws) return;
+  clearTimeout(s.reconnect);
+  let ws;
+  function lost() {
+    if (!isCurrent(s) || s.ws !== ws) return;
+    s.ws = null;
+    s.live = false;
+    s.attempt++;
+    status(s);
+    const wait = Math.min(30000, 1000 * 2 ** Math.min(s.attempt - 1, 5)) + Math.random() * 900;
+    s.reconnect = setTimeout(() => connect(s), wait);
+  }
+  try {
+    ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/api/stream');
+  } catch {
+    ws = null;
+    lost();
+    return;
+  }
+  s.ws = ws;
+  s.last = Date.now();
+  ws.onmessage = (e) => {
+    if (!isCurrent(s) || s.ws !== ws) return;
+    s.last = Date.now();
+    if (e.data === 'pong') return;
+    const { rev } = JSON.parse(e.data),
+      first = !s.live;
+    s.live = true;
+    s.attempt = 0;
+    status(s);
+    if (first || rev > s.rev) sync(s);
+  };
+  ws.onclose = (e) => {
+    if (!isCurrent(s) || s.ws !== ws) return;
+    if (e.code === 4001) {
+      end(s, '登录已失效');
+      return;
+    }
+    lost();
+  };
+  ws.onerror = () => ws.close();
+}
+function tick(s) {
+  if (!isCurrent(s)) return;
+  if (Date.now() >= s.deadline) {
+    end(s, '登录已到期');
+    return;
+  }
+  if (document.hidden) return;
+  if (s.ws && Date.now() - s.last > 55000) {
+    const old = s.ws;
+    s.ws = null;
+    s.live = false;
+    old.close();
+    connect(s);
+    sync(s);
+  } else if (s.ws?.readyState === 1) s.ws.send('ping');
+  if (s.failedRead || (!s.live && s.attempt >= 3)) sync(s);
+}
+function resize() {
+  msg.style.height = ''; // field-sizing handles modern browsers
+  if (!CSS.supports('field-sizing', 'content') && !msg.classList.contains('large')) {
+    msg.style.height = 'auto';
+    msg.style.height = Math.min(msg.scrollHeight, 136) + 'px';
+  }
+}
+function begin(info) {
+  const s = (current = {
+    rev: -1,
+    canImport: info.canImport,
+    rows: [],
+    cards: new Map(),
+    open: new Set(),
+    long: new Set(),
+    timers: new Map(),
+    own: new Set(),
+    query: '',
+    filter: '',
+    attempt: 0,
+    unread: 0,
+    draft: 0,
+    personal: info.personal,
+    deadline: Date.now() + info.remaining,
+  });
+  let prefs = {};
+  if (s.personal)
+    try {
+      prefs = JSON.parse(read('mc-prefs')) || {};
+    } catch {}
+  $('nick').value = (
+    prefs.nick ||
+    (s.personal && read('chat_nick')) ||
+    '小巫师_' + Math.floor(Math.random() * 900 + 100)
+  ).slice(0, 20);
+  s.mode = prefs.mode || 'sealed';
+  s.sound = prefs.sound ?? true;
+  sound(s);
+  setTag(s, prefs.tag || '');
+  $('entry').hidden = true;
+  $('room').hidden = $('tools').hidden = false;
+  $('stage').hidden = info.stage !== 'test';
+  $('empty').hidden = false;
+  $('empty').textContent = '同步中…';
+  flow.scrollTop = 0;
+  status(s);
+  connect(s);
+  sync(s);
+  s.tick = setInterval(() => tick(s), 20000);
+  if (info.remaining <= 2147483647) s.expiry = setTimeout(() => end(s, '登录已到期'), info.remaining);
+}
+function end(s, why) {
+  if (!isCurrent(s)) return;
+  current = null;
+  clearInterval(s.tick);
+  clearTimeout(s.expiry);
+  clearTimeout(s.reconnect);
+  for (const timer of s.timers.values()) clearTimeout(timer);
+  s.ws?.close();
+  panel.close();
+  $('fields').replaceChildren();
+  $('options').onsubmit = null;
+  $('list').replaceChildren();
+  $('filters').replaceChildren();
+  for (const id of ['msg', 'search', 'nick', 'password']) $(id).value = '';
+  $('tag').textContent = '#标签';
+  $('personal').checked = false;
+  msg.classList.remove('large');
+  resize();
+  $('tools').hidden =
+    $('room').hidden =
+    $('failed').hidden =
+    $('new').hidden =
+    $('searchbar').hidden =
+      true;
+  $('entry').hidden = false;
+  $('send').disabled = false;
+  $('error').textContent = why;
+  document.title = 'MagicCabin';
+}
+async function send(s, job) {
+  if (!isCurrent(s) || s.sending || (s.pending && !job)) return;
+  if (job?.until && Date.now() >= job.until) {
+    toast('已超过安全重试期限，请核对记录后重新发送');
+    return;
+  }
+  if (!job) {
+    if (!msg.value.trim()) return;
+    if (new TextEncoder().encode(msg.value).length > 32768) return toast('正文超过 32 KiB，请分段发送');
+    job = {
+      draft: s.draft,
+      body: { text: msg.value, nick: $('nick').value, tag: s.tag, clientMessageId: crypto.randomUUID() },
+    };
+  }
+  s.sending = true;
+  $('send').disabled = $('retry').disabled = true;
+  try {
+    const result = await api('send', job.body, s);
+    if (!isCurrent(s)) return;
+    s.own.add(result.id);
+    if (s.own.size > 500) s.own.delete(s.own.values().next().value);
+    s.pending = null;
+    $('failed').hidden = true;
+    if (s.draft === job.draft && msg.value === job.body.text) {
+      msg.value = '';
+      msg.classList.remove('large');
+      resize();
+    }
+    toast(
+      result.repeated
+        ? '这条消息已提交过'
+        : (s.filter && s.filter !== job.body.tag) || s.query
+          ? '已发送，当前有筛选条件'
+          : '已发送',
+    );
+  } catch (e) {
+    if (!isCurrent(s)) return;
+    if (e.status >= 400 && e.status < 500) toast(e.message);
+    else {
+      job.until ??= Date.now() + 23 * 3600000;
+      s.pending = job;
+      $('failed').hidden = false;
+      toast('请先核对列表，重试不会重复发送');
+    }
+  } finally {
+    s.sending = false;
+    sync(s);
+    if (isCurrent(s)) {
+      $('send').disabled = !!s.pending;
+      $('retry').disabled = false;
+    }
+  }
+}
+$('retry').onclick = () => send(current, current.pending);
+$('dismiss').onclick = () => {
+  if (!current.sending) {
+    current.pending = null;
+    $('failed').hidden = true;
+    $('send').disabled = false;
+  }
+};
+$('login').onsubmit = async (e) => {
+  e.preventDefault();
+  $('enter').disabled = true;
+  $('error').textContent = '';
+  try {
+    const info = await api('login', { password: $('password').value, personal: $('personal').checked });
+    // Keep the login screen if cookies are blocked by the browser.
+    const check = await api('session');
+    if (!check.remaining) throw Error('无法保持登录，请允许本站 Cookie');
+    $('password').value = '';
+    begin(info);
+  } catch (e) {
+    $('error').textContent = e.message;
+  } finally {
+    $('enter').disabled = false;
+  }
+};
+$('send').append(icon('send'));
+$('send').onclick = () => send(current);
+$('new').onclick = () => {
+  flow.scrollTop = 0;
+  $('new').hidden = true;
+};
+flow.onscroll = () => {
+  if (flow.scrollTop < 30) $('new').hidden = true;
+};
+$('nick').onchange = () => save(current);
+$('tag').onclick = () => changeTag(current);
+$('settings').onclick = () => settings(current);
+$('seal').onclick = () => {
+  sealAll(current);
+  toast('已全部封印');
+};
+$('sound').onclick = () => {
+  const s = current;
+  s.sound = !s.sound;
+  sound(s);
+  save(s);
+  if (s.sound) {
+    unlock();
+    chime();
+  }
+};
+$('expand').onclick = () => {
+  const big = msg.classList.toggle('large');
+  $('expand').title = big ? '缩小编辑' : '扩大编辑';
+  resize();
+  msg.focus();
+};
+$('sync').onclick = () => {
+  connect(current);
+  sync(current, true);
+};
+$('find').append(icon('find'));
+$('find').onclick = () => {
+  $('searchbar').hidden = !$('searchbar').hidden;
+  if ($('searchbar').hidden) {
+    $('search').value = '';
+    current.query = '';
+    draw(current);
+  } else $('search').focus();
+};
+$('search').oninput = (e) => {
+  current.query = e.target.value.trim();
+  draw(current);
+};
+msg.oninput = () => {
+  current.draft++;
+  resize();
+};
+msg.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
+    e.preventDefault();
+    if (!e.repeat) send(current);
+  }
+};
+document.addEventListener('pointerdown', () => {
+  if (!audio) unlock();
+});
+function resume() {
+  const s = current;
+  if (!s || document.hidden) return;
+  if (Date.now() >= s.deadline) return end(s, '登录已到期');
+  s.unread = 0;
+  document.title = 'MagicCabin';
+  if (s.ws && Date.now() - s.last > 55000) {
+    const old = s.ws;
+    s.ws = null;
+    s.live = false;
+    old.close();
+  }
+  connect(s);
+  sync(s);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && current) {
+    sealAll(current);
+    panel.close();
+  } else resume();
+});
+window.addEventListener('online', resume);
+window.addEventListener('focus', resume);
+window.addEventListener('offline', () => {
+  if (current) status(current);
+});
+window.addEventListener('pagehide', () => {
+  if (current) sealAll(current);
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) resume();
+});
+try {
+  const info = await api('session');
+  $('stage').hidden = info.stage !== 'test';
+  if (info.remaining > 0) begin(info);
+} catch (e) {
+  $('error').textContent = e.message;
+} finally {
+  $('enter').disabled = false;
+}
