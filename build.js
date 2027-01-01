@@ -3,6 +3,7 @@ const assets = {};
 for (const [path, type] of Object.entries({
   '/': 'text/html',
   '/styles.css': 'text/css',
+  '/code.js': 'text/javascript',
   '/app.js': 'text/javascript',
 })) {
   const file = path === '/' ? '/index.html' : path;

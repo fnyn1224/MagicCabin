@@ -1,3 +1,4 @@
+import { language, tokenize } from './code.js';
 const $ = (id) => document.getElementById(id);
 const icons = {
   find: 'M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
@@ -36,18 +37,36 @@ function button(label, fn, cls = '', symbol) {
   b.onclick = fn;
   return b;
 }
-function highlight(el, text, query) {
-  el.replaceChildren();
-  if (!query) {
-    el.textContent = text;
-    return;
+// Search wins over syntax color, even across token boundaries.
+function highlight(el, text, query, lang = '') {
+  const spans = lang ? tokenize(text, lang) : [];
+  let cursor = 0,
+    index = 0;
+  function until(end) {
+    while (index < spans.length && spans[index].start < end) {
+      const t = spans[index];
+      if (cursor < t.start) el.append(text.slice(cursor, t.start));
+      const stop = Math.min(end, t.end);
+      if (cursor < stop)
+        el.append(node('span', 'tok-' + t.kind, text.slice(Math.max(t.start, cursor), stop)));
+      cursor = Math.max(cursor, stop);
+      if (t.end > end) return;
+      index++;
+    }
+    if (cursor < end) el.append(text.slice(cursor, end));
+    cursor = end;
   }
-  let from = 0;
-  for (const match of text.matchAll(new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'))) {
-    el.append(text.slice(from, match.index), node('mark', '', match[0]));
-    from = match.index + match[0].length;
+  if (query) {
+    const pattern = new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'), 'giu');
+    let count = 0;
+    for (const match of text.matchAll(pattern)) {
+      until(match.index);
+      el.append(node('mark', '', match[0]));
+      cursor = match.index + match[0].length;
+      if (++count >= 1000) break;
+    }
   }
-  el.append(text.slice(from));
+  until(text.length);
 }
 let toastTimer;
 function toast(text) {
@@ -85,7 +104,9 @@ async function api(path, body, s = null) {
     method: body ? 'POST' : 'GET',
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
-    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    ...(body
+      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : {}),
   });
   if (s && !isCurrent(s)) throw Error('会话已结束');
   if (res.status === 401 && s) end(s, '登录已失效，请重新进入');
@@ -225,9 +246,20 @@ async function mutate(s, action, body) {
   }
   sync(s);
 }
+function format(s, item) {
+  return s.formats.get(item.id) ?? language(item.text);
+}
 function more(s, item) {
+  const code = format(s, item);
   dialog('消息操作', [
     button('编辑标签', () => changeTag(s, item)),
+    button(code ? '按普通文本显示' : '按代码显示', () => {
+      panel.close();
+      s.formats.set(item.id, code ? '' : language(item.text) || '代码');
+      const card = s.cards.get(item.id);
+      if (card) renderBody(s, card);
+      if (!s.open.has(item.id)) toast('显示方式已切换，查看时生效');
+    }),
     button(
       '删除消息',
       () =>
@@ -305,9 +337,29 @@ function renderBody(s, card) {
     wrap.replaceChildren(cover);
     return;
   }
-  const el = node('div', 'body');
-  highlight(el, text, s.query);
-  wrap.replaceChildren(el);
+  const lang = format(s, card.item);
+  const el = node(lang ? 'pre' : 'div', 'body');
+  if (lang) {
+    const code = node('code');
+    highlight(code, text, s.query, lang);
+    el.append(code);
+    const head = node('div', 'code-head line');
+    const lineWrap = button('自动换行', () => {
+      card.wrapped = !card.wrapped;
+      renderBody(s, card);
+      wrap.querySelector('.code-head button').focus({ preventScroll: true });
+    });
+    lineWrap.setAttribute('aria-pressed', String(!!card.wrapped));
+    el.classList.toggle('wrapped', !!card.wrapped);
+    el.tabIndex = 0;
+    head.append(node('span', 'grow', '</>  ' + lang), lineWrap);
+    const box = node('div', 'code-block');
+    box.append(head, el);
+    wrap.replaceChildren(box);
+  } else {
+    highlight(el, text, s.query);
+    wrap.replaceChildren(el);
+  }
   if (text.length > 360 || text.split('\n').length > 8 || el.scrollHeight > 235) {
     const expanded = s.long.has(id);
     el.classList.toggle('folded', !expanded);
@@ -456,6 +508,7 @@ function apply(s, data) {
   if (!data.messages || data.rev <= s.rev) return;
   const before = new Set(s.rows.map((m) => m.id)),
     ids = new Set(data.messages.map((m) => m.id));
+  for (const id of s.formats.keys()) if (!ids.has(id)) s.formats.delete(id);
   for (const id of s.open) if (!ids.has(id)) toggle(s, id, false);
   const fresh = s.rev < 0 ? [] : data.messages.filter((m) => !before.has(m.id));
   const top = flow.scrollTop < 30;
@@ -578,6 +631,7 @@ function begin(info) {
     canImport: info.canImport,
     rows: [],
     cards: new Map(),
+    formats: new Map(),
     open: new Set(),
     long: new Set(),
     timers: new Map(),
@@ -614,7 +668,8 @@ function begin(info) {
   connect(s);
   sync(s);
   s.tick = setInterval(() => tick(s), 20000);
-  if (info.remaining <= 2147483647) s.expiry = setTimeout(() => end(s, '登录已到期'), info.remaining);
+  if (info.remaining <= 2147483647)
+    s.expiry = setTimeout(() => end(s, '登录已到期'), info.remaining);
 }
 function end(s, why) {
   if (!isCurrent(s)) return;
@@ -653,10 +708,16 @@ async function send(s, job) {
   }
   if (!job) {
     if (!msg.value.trim()) return;
-    if (new TextEncoder().encode(msg.value).length > 32768) return toast('正文超过 32 KiB，请分段发送');
+    if (new TextEncoder().encode(msg.value).length > 32768)
+      return toast('正文超过 32 KiB，请分段发送');
     job = {
       draft: s.draft,
-      body: { text: msg.value, nick: $('nick').value, tag: s.tag, clientMessageId: crypto.randomUUID() },
+      body: {
+        text: msg.value,
+        nick: $('nick').value,
+        tag: s.tag,
+        clientMessageId: crypto.randomUUID(),
+      },
     };
   }
   s.sending = true;
@@ -711,7 +772,10 @@ $('login').onsubmit = async (e) => {
   $('enter').disabled = true;
   $('error').textContent = '';
   try {
-    const info = await api('login', { password: $('password').value, personal: $('personal').checked });
+    const info = await api('login', {
+      password: $('password').value,
+      personal: $('personal').checked,
+    });
     // Keep the login screen if cookies are blocked by the browser.
     const check = await api('session');
     if (!check.remaining) throw Error('无法保持登录，请允许本站 Cookie');
