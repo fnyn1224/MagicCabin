@@ -125,7 +125,27 @@ test('首次加载不挂载密码框，图标可用且临时预览已移除', as
     );
     assert.deepEqual(Buffer.from(await asset.arrayBuffer()), await readFile('public' + path));
   }
-  for (const path of ['/preview', '/preview/', '/preview/view.js', '/preview/C.svg']) {
+  for (const path of [
+    '/preview',
+    '/preview/',
+    '/preview/view.js',
+    '/preview/C.svg',
+    '/design',
+    '/design/',
+    '/design/view.js',
+    '/design/view.css',
+  ]) {
     assert.equal((await mf.dispatchFetch(origin + path)).status, 404);
   }
+});
+
+test('微尘封印背景随 Worker 提供，不依赖消息内容', async (t) => {
+  const mf = new Miniflare(options(config));
+  t.after(() => mf.dispose());
+  const css = await (await mf.dispatchFetch(origin + '/styles.css')).text();
+  assert.match(css, /url\(['"]?\/dust\.svg['"]?\)/);
+  const dust = await mf.dispatchFetch(origin + '/dust.svg');
+  assert.equal(dust.status, 200);
+  assert.match(dust.headers.get('Content-Type'), /^image\/svg\+xml/);
+  assert.equal(await dust.text(), await readFile('public/dust.svg', 'utf8'));
 });

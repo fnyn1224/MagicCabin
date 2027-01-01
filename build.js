@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const assets = {};
 for (const [path, type] of Object.entries({
   '/': 'text/html',
+  '/dust.svg': 'image/svg+xml',
   '/logo.svg': 'image/svg+xml',
   '/favicon.svg': 'image/svg+xml',
   '/styles.css': 'text/css',

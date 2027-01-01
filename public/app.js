@@ -5,7 +5,8 @@ const icons = {
   copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
   show: 'M2 12Q12-3 22 12Q12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   hide: 'M3 3l18 18M3 10l-1 2q6 9 14 5M8 6q8-3 14 6l-2 3',
-  seal: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  spark:
+    'M10 3C11 9 12 10 18 11C12 12 11 13 10 20C9 13 8 12 2 11C8 10 9 9 10 3ZM19 2V7M16.5 4.5H21.5M19 16V21M16.5 18.5H21.5',
   more: 'M4 12h1m6 0h1m6 0h1',
   send: 'M3 3l18 9-18 9 3-9zM6 12h8',
   check: 'M4 13l5 5L20 6',
@@ -354,8 +355,8 @@ function renderBody(s, card) {
   eye.title = open ? '隐藏' : '查看';
   eye.setAttribute('aria-label', eye.title);
   if (!open) {
-    const cover = button('点击查看', () => toggle(s, id, true), 'cover', 'seal');
-    cover.append('咒语已封印，点击查看');
+    const cover = button('轻点解封', () => toggle(s, id, true), 'cover', 'spark');
+    cover.append('轻点解封');
     wrap.replaceChildren(cover);
     return;
   }
